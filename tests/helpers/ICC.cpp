@@ -413,7 +413,7 @@ class CICCReloadTest : public CICCProfileTest {
   protected:
     void SetUp() override {
         CICCProfileTest::SetUp();
-        m_directory = std::filesystem::current_path() / "verification" / "icc-reload-test";
+        m_directory = std::filesystem::current_path() / "verification" / ::testing::UnitTest::GetInstance()->current_test_info()->name();
         std::filesystem::create_directories(m_directory);
         m_previousCompositor                = std::move(g_pCompositor);
         g_pCompositor                       = makeUnique<CCompositor>(true);
@@ -437,14 +437,15 @@ class CICCReloadTest : public CICCProfileTest {
         CICCProfileTest::TearDown();
     }
 
+    void                       saveCachedProfile(const std::filesystem::path& path, SImageDescription& previous);
+
     std::filesystem::path      m_directory;
     UP<CCompositor>            m_previousCompositor;
     UP<Config::IConfigManager> m_previousConfig;
     UP<Config::CConfigWatcher> m_previousWatcher;
 };
 
-TEST_F(CICCReloadTest, UnchangedFileReusesLUTWithoutRenderer) {
-    const auto      path = m_directory / "display.icc";
+void CICCReloadTest::saveCachedProfile(const std::filesystem::path& path, SImageDescription& previous) {
     cmsUInt32Number size = 0;
     ASSERT_TRUE(cmsSaveProfileToMem(m_profile, nullptr, &size));
     std::vector<uint8_t> bytes(size);
@@ -455,11 +456,17 @@ TEST_F(CICCReloadTest, UnchangedFileReusesLUTWithoutRenderer) {
     ASSERT_NE(m_profile, nullptr);
     const auto primaries = iccPrimaries(m_profile);
     ASSERT_TRUE(primaries.has_value());
-    auto previous              = iccDescription();
-    previous.rawICC            = bytes;
+    previous                   = iccDescription();
+    previous.rawICC            = std::move(bytes);
     previous.primaries         = *primaries;
     previous.icc.lutDataPacked = {0.1f, 0.2f, 0.3f};
-    const auto original        = CImageDescription::from(previous);
+}
+
+TEST_F(CICCReloadTest, UnchangedFileReusesLUTWithoutRenderer) {
+    const auto        path = m_directory / "display.icc";
+    SImageDescription previous;
+    ASSERT_NO_FATAL_FAILURE(saveCachedProfile(path, previous));
+    const auto original = CImageDescription::from(previous);
     // No renderer/GL context is initialized: a LUT rebuild would fail this test.
     const auto loaded = SImageDescription::fromICC(path, original);
     ASSERT_TRUE(loaded.has_value()) << loaded.error();
@@ -470,4 +477,19 @@ TEST_F(CICCReloadTest, UnchangedFileReusesLUTWithoutRenderer) {
     const auto reloaded = SImageDescription::fromICC(renamed, original);
     ASSERT_TRUE(reloaded.has_value()) << reloaded.error();
     EXPECT_EQ(CImageDescription::from(*reloaded), original);
+}
+
+TEST_F(CICCReloadTest, UnsupportedVCGTDoesNotRejectProfile) {
+    const std::array<uint8_t, 12> unsupported = {'v', 'c', 'g', 't', 0, 0, 0, 0, 0, 0, 0, 2};
+    ASSERT_TRUE(cmsWriteRawTag(m_profile, cmsSigVcgtTag, unsupported.data(), unsupported.size()));
+    const auto        path = m_directory / "unsupported-vcgt.icc";
+    SImageDescription previous;
+    ASSERT_NO_FATAL_FAILURE(saveCachedProfile(path, previous));
+    ASSERT_FALSE(iccReadVCGT(m_profile).has_value());
+    ASSERT_TRUE(*CConfigValue<Config::BOOL>("render:icc_vcgt_enabled"));
+
+    const auto loaded = SImageDescription::fromICC(path, CImageDescription::from(previous));
+    ASSERT_TRUE(loaded.has_value()) << loaded.error();
+    EXPECT_FALSE(loaded->icc.vcgt.has_value());
+    EXPECT_EQ(loaded->icc.lutDataPacked, previous.icc.lutDataPacked);
 }

@@ -119,6 +119,9 @@ class CTransactionTestRenderer : public Render::IHyprRenderer {
         ADD_FAILURE() << "Unexpected rendering";
         return {};
     }
+    void submitImplicitSync() override {
+        ;
+    }
     UP<Render::ISyncFDManager> createSyncFDManager() override {
         return nullptr;
     }

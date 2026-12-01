@@ -340,12 +340,11 @@ std::expected<SImageDescription, std::string> SImageDescription::fromICC(const s
     if (*PVCGTENABLED) {
         auto vcgtRes = iccReadVCGT(prof);
         if (!vcgtRes)
-            return std::unexpected(vcgtRes.error());
-
-        image.icc.vcgt = *vcgtRes;
-
-        if (!*vcgtRes)
+            LOG(Log::WARN, "Ignoring the ICC profile's VCGT: {}", vcgtRes.error());
+        else if (!*vcgtRes)
             LOG(Log::DEBUG, "ICC profile has no VCGT data");
+        else
+            image.icc.vcgt = *vcgtRes;
     } else
         LOG(Log::DEBUG, "Skipping VCGT load, disabled by config");
 

@@ -216,11 +216,12 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     if (!TEXTURE->m_imageDescription)
         LOG(Log::ERR, "CM: FIXME no source image description for screenshare");
 
-    if (!ctx.m_data.currentFB->imageDescription())
+    const auto target = ctx.m_data.currentFB->imageDescription();
+    if (!target)
         LOG(Log::ERR, "CM: FIXME no target image description for screenshare");
 
-    if (TEXTURE->m_imageDescription && ctx.m_data.currentFB->imageDescription())
-        LOG(Log::TRACE, "CM: screenshot renderMonitor {} -> {}", TEXTURE->m_imageDescription->value(), ctx.m_data.currentFB->imageDescription()->value());
+    if (TEXTURE->m_imageDescription && target)
+        LOG(Log::TRACE, "CM: screenshot renderMonitor {} -> {}", TEXTURE->m_imageDescription->value(), target->value());
 
     const bool IS_CM_AWARE = PROTO::colorManagement && PROTO::colorManagement->isClientCMAware(m_session->m_client);
     ctx.m_data.fbSize      = m_bufferSize;
@@ -237,9 +238,10 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     g_pHyprRenderer->startRenderPass(ctx);
     g_pHyprRenderer->draw(ctx,
                           CTexPassElement::SRenderData{
-                              .tex          = TEXTURE,
-                              .box          = monbox,
-                              .cmBackToSRGB = !IS_CM_AWARE,
+                              .tex            = TEXTURE,
+                              .box            = monbox,
+                              .cmBackToSRGB   = !IS_CM_AWARE,
+                              .sdrMonitorCopy = target ? !NColorManagement::isHDR(target->value()) : !IS_CM_AWARE,
                           },
                           {0, 0, m_bufferSize.x, m_bufferSize.y});
     ctx.m_data.renderModif.enabled = OLD;

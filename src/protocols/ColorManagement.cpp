@@ -406,7 +406,8 @@ CColorManagementFeedbackSurface::CColorManagementFeedbackSurface(SP<CWpColorMana
         RESOURCE->m_self     = RESOURCE;
         RESOURCE->m_settings = preferredForSurfaces(m_surface->getPreferredImageDescription());
 
-        RESOURCE->sendMaybeReady();
+        if (RESOURCE->sendMaybeReady())
+            m_queryDiffersFromNotification = RESOURCE->m_settings != m_currentPreferred;
     });
 
     m_resource->setGetPreferredParametric([this](CWpColorManagementSurfaceFeedbackV1* r, uint32_t id) {
@@ -431,7 +432,8 @@ CColorManagementFeedbackSurface::CColorManagementFeedbackSurface(SP<CWpColorMana
         RESOURCE->m_self     = RESOURCE;
         RESOURCE->m_settings = preferred;
 
-        RESOURCE->sendMaybeReady();
+        if (RESOURCE->sendMaybeReady())
+            m_queryDiffersFromNotification = RESOURCE->m_settings != m_currentPreferred;
     });
 
     m_listeners.destroy = m_surface->m_events.destroy.listen([this] {
@@ -447,7 +449,8 @@ void CColorManagementFeedbackSurface::onPreferredChanged() {
         return;
 
     const auto preferred = preferredForSurfaces(m_surface->getPreferredImageDescription());
-    if (m_currentPreferred == preferred)
+    // A query can observe a change before notification, even if the preference switches back by this point.
+    if (m_currentPreferred == preferred && !m_queryDiffersFromNotification)
         return;
 
     const auto     newId = preferred->id();
@@ -457,7 +460,11 @@ void CColorManagementFeedbackSurface::onPreferredChanged() {
         m_resource->sendPreferredChanged2(hi, lo);
     else if (!hi)
         m_resource->sendPreferredChanged(lo);
-    m_currentPreferred = preferred;
+    else
+        return;
+
+    m_currentPreferred             = preferred;
+    m_queryDiffersFromNotification = false;
 }
 
 bool CColorManagementFeedbackSurface::good() {

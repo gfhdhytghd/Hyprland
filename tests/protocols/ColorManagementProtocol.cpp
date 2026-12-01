@@ -652,6 +652,28 @@ TEST_F(CColorManagementMonitorFeedbackTest, BothPreferredQueriesPreservePendingN
     EXPECT_EQ(errno, EAGAIN);
 }
 
+TEST_F(CColorManagementMonitorFeedbackTest, ReportsSwitchBackAfterQueryBeforeNotification) {
+    createSurface();
+    request(2, 3, {5, 4});
+    expectEvent(2, 4);
+    auto monitor                = makeShared<CFeedbackTestMonitor>(makeShared<CFeedbackTestOutput>(), true);
+    monitor->m_self             = monitor;
+    monitor->m_imageDescription = DEFAULT_HDR_IMAGE_DESCRIPTION;
+    auto& monitors              = const_cast<std::vector<PHLMONITOR>&>(State::monitorState()->monitors());
+
+    for (uint16_t query : {1, 2}) {
+        const uint32_t id = 5U + query;
+        monitors.emplace_back(monitor);
+        request(5, query, {id});
+        expectEvent(id, 1, DEFAULT_HDR_IMAGE_DESCRIPTION->id());
+        monitors.clear();
+
+        PROTO::colorManagement->onImagePreferredChanged();
+        wl_display_flush_clients(m_display.get());
+        expectEvent(5, 0, getDefaultImageDescription()->id());
+    }
+}
+
 TEST_F(CColorManagementMonitorFeedbackTest, OutputInfoPreservesLuminanceWireUnits) {
     createSurface();
     auto monitor                = makeShared<CFeedbackTestMonitor>(makeShared<CFeedbackTestOutput>(), true);

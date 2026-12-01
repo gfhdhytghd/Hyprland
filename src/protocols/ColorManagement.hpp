@@ -80,6 +80,7 @@ class CColorManagementFeedbackSurface {
     wl_client*                              m_client = nullptr;
 
     NColorManagement::PImageDescription     m_currentPreferred;
+    bool                                    m_queryDiffersFromNotification = false;
 
     struct {
         CHyprSignalListener destroy;

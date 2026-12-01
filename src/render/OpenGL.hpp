@@ -173,6 +173,7 @@ namespace Render::GL {
             bool                   noAA             = false; // unused
             uint8_t                wrapX = WRAP_CLAMP_TO_EDGE, wrapY = WRAP_CLAMP_TO_EDGE;
             bool                   cmBackToSRGB   = false;
+            bool                   sdrMonitorCopy = false;
             bool                   finalMonitorCM = false;
 
             uint8_t                discardMode    = DISCARD_OPAQUE;

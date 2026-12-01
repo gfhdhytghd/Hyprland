@@ -2185,8 +2185,11 @@ NColorManagement::eTransferFunction IHyprRenderer::effectiveSourceTF(CRenderCont
 
 SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription,
                                          const NColorManagement::PImageDescription targetImageDescription, SP<CWLSurfaceResource> surface, bool modifySDR, float sdrMinLuminance,
-                                         bool shouldUseSurface) {
-    const auto tonemapMode = shouldUseSurface && ctx.m_data.currentWindow ? ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1) : 1;
+                                         bool shouldUseSurface, bool sdrMonitorCopy) {
+    // A composed HDR scene already has SDR white at the output reference. Preserve it when copying to SDR and limit brighter pixels.
+    const auto tonemapMode = sdrMonitorCopy && isHDR(imageDescription->value()) ?
+        2 :
+        (shouldUseSurface && ctx.m_data.currentWindow ? ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1) : 1);
     const auto srcTF       = effectiveSourceTF(ctx, imageDescription, shouldUseSurface);
 
     const bool needsSDRmod = modifySDR && isSDR2HDR(ctx, imageDescription->value(), targetImageDescription->value());
@@ -2219,8 +2222,9 @@ void IHyprRenderer::renderMirrored(CRenderContext& ctx) {
     addPassElement(ctx, makeUnique<CClearPassElement>(CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)}));
 
     CTexPassElement::SRenderData data;
-    data.tex = MIRROR_TEX;
-    data.box = monbox;
+    data.tex            = MIRROR_TEX;
+    data.box            = monbox;
+    data.sdrMonitorCopy = !isHDR(monitor->m_imageDescription->value());
 
     addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 }
@@ -2552,7 +2556,7 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
             .wantHDR           = wantHDR,
             .stagedHDR         = pMonitor->inHDR(),
             .initialized       = pMonitor->m_needsHDRupdate,
-            .scanoutCandidate  = SCANOUT && SURFACE && isHDR(SURFACE->value()) && !isWindowsScRGB(SURFACE->value()),
+            .scanoutCandidate  = SCANOUT && SURFACE && SURFACE->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ,
             .fromSurface       = pMonitor->m_hdrMetadataFromSurface,
             .surfaceWindow     = FULLSCREEN_WINDOW && pMonitor->m_hdrMetadataWindow == FULLSCREEN_WINDOW,
             .surfaceComposites = SURFACE && compositeReproducesSurface(SURFACE->value(), OUTPUT) && pMonitor->fullscreenCoversFrame(),

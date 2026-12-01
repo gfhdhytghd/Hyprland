@@ -314,6 +314,9 @@ class CDMABUFTestRenderer : public Render::IHyprRenderer {
     Render::SRenderResult endRender(const std::function<void()>&) override {
         return {};
     }
+    void submitImplicitSync() override {
+        ;
+    }
     UP<Render::ISyncFDManager> createSyncFDManager() override {
         return nullptr;
     }
@@ -404,6 +407,7 @@ class CDMABUFBufferTest : public CDMABUFParamsTest {
   protected:
     void                              SetUp() override;
     void                              TearDown() override;
+    void                              setUpRenderer();
     CDMABUFTestRenderer&              renderer();
     SP<IHLBuffer>                     createdBuffer();
     virtual UP<Render::IHyprRenderer> makeRenderer() {
@@ -425,6 +429,16 @@ void CDMABUFBufferTest::SetUp() {
     if (HasFatalFailure())
         return;
 
+    setUpRenderer();
+    if (HasFatalFailure())
+        return;
+
+    // Do not emit ready: it would initialize real DRM format tables/devices.
+    PROTO::linuxDma = makeUnique<CLinuxDMABufV1Protocol>(&zwp_linux_dmabuf_v1_interface, 5, "dmabuf-test");
+    PROTO::mesaDRM  = makeUnique<CMesaDRMProtocol>(&wl_drm_interface, 2, "mesa-test");
+}
+
+void CDMABUFBufferTest::setUpRenderer() {
     m_previousCompositor = std::move(g_pCompositor);
     m_previousEventLoop  = std::move(g_pEventLoopManager);
     m_previousRenderer   = std::move(g_pHyprRenderer);
@@ -447,10 +461,6 @@ void CDMABUFBufferTest::SetUp() {
     g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
     g_pHyprRenderer     = makeRenderer();
     wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
-
-    // Do not emit ready: it would initialize real DRM format tables/devices.
-    PROTO::linuxDma = makeUnique<CLinuxDMABufV1Protocol>(&zwp_linux_dmabuf_v1_interface, 5, "dmabuf-test");
-    PROTO::mesaDRM  = makeUnique<CMesaDRMProtocol>(&wl_drm_interface, 2, "mesa-test");
 }
 
 void CDMABUFBufferTest::TearDown() {
@@ -468,6 +478,39 @@ void CDMABUFBufferTest::TearDown() {
 
 CDMABUFTestRenderer& CDMABUFBufferTest::renderer() {
     return sc<CDMABUFTestRenderer&>(*g_pHyprRenderer);
+}
+
+// Monitor copy color conversion uses the renderer without a Wayland client or a DMA-BUF resource.
+class CMonitorCopyColorTest : public CDMABUFBufferTest {
+  protected:
+    void SetUp() override {
+        m_display.reset(wl_display_create());
+        ASSERT_TRUE(m_display);
+        setUpRenderer();
+    }
+};
+
+TEST_F(CMonitorCopyColorTest, SDRMonitorCopyKeepsReferenceWhiteFromPQAndFP16Scenes) {
+    using namespace NColorManagement;
+    const auto target = DEFAULT_SRGB_IMAGE_DESCRIPTION;
+    const auto fp16   = LINEAR_IMAGE_DESCRIPTION->with({.min = 0, .max = 1000, .reference = 203});
+    for (const auto& scene : {DEFAULT_HDR_IMAGE_DESCRIPTION, fp16}) {
+        const auto& desc     = scene->value();
+        const auto  settings = renderer().getCMSettings(renderer().context(), scene, target, nullptr, false, -1.F, false, true);
+        EXPECT_EQ(settings.tonemapMode, 2);
+        ASSERT_TRUE(settings.needsTonemap);
+        for (double nits : {203., 900.}) {
+            const auto signal = encodeChannel(nits, desc.transferFunction, {.min = desc.encodingMinLuminance(), .max = desc.encodingMaxLuminance()});
+            const auto copy   = convertColor(RGBAColor{{.r = signal, .g = signal, .b = signal, .a = 1.}}, scene, target, settings);
+            EXPECT_NEAR(copy.c.r, 1., 1e-5);
+            EXPECT_NEAR(copy.c.g, 1., 1e-5);
+            EXPECT_NEAR(copy.c.b, 1., 1e-5);
+        }
+        // Other draws of the same scene keep the content-derived peak and tone mapping curve.
+        const auto normal = renderer().getCMSettings(renderer().context(), scene, target);
+        EXPECT_EQ(normal.tonemapMode, 1);
+        EXPECT_GT(normal.maxLuminance, normal.dstMaxLuminance);
+    }
 }
 
 SP<IHLBuffer> CDMABUFBufferTest::createdBuffer() {

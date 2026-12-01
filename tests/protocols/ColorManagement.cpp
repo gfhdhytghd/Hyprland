@@ -1,4 +1,5 @@
 #include <protocols/ColorManagement.hpp>
+#include <protocols/core/Output.hpp>
 #include <Compositor.hpp>
 
 #include <gtest/gtest.h>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <sys/socket.h>
+#include <vector>
 
 using namespace Hyprutils::OS;
 using namespace NColorManagement;
@@ -28,6 +30,8 @@ class CColorManagementTest : public ::testing::Test {
     void createParametric(wpColorManagerV1TransferFunction tf, PImageDescription& description, std::optional<std::array<uint32_t, 3>> luminances = std::nullopt,
                           bool luminancesFirst = false);
     void expectLuminances(PImageDescription description, double min, double max, uint32_t reference);
+    void expectProtocolError(uint32_t objectID, uint32_t error);
+    void makeInertOutput(uint32_t id, UP<CWlOutput>& output);
 
   private:
     std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
@@ -188,6 +192,98 @@ void CColorManagementTest::expectLuminances(PImageDescription description, doubl
     // Pixels are decoded through the encoding range; the reference white anchors through luminances.reference.
     EXPECT_DOUBLE_EQ(settings.encodingMinLuminance(), min);
     EXPECT_DOUBLE_EQ(settings.encodingMaxLuminance(), max);
+}
+
+void CColorManagementTest::expectProtocolError(uint32_t objectID, uint32_t error) {
+    wl_display_flush_clients(m_display.get());
+
+    for (size_t event = 0; event < 64; ++event) {
+        std::array<uint32_t, 2> header = {};
+        ASSERT_NO_FATAL_FAILURE(readExact(std::as_writable_bytes(std::span{header})));
+        const auto size = header[1] >> 16;
+        ASSERT_GE(size, sizeof(header));
+
+        std::vector<uint32_t> payload((size - sizeof(header)) / sizeof(uint32_t));
+        ASSERT_NO_FATAL_FAILURE(readExact(std::as_writable_bytes(std::span{payload})));
+        if (header[0] != 1 || (header[1] & 0xFFFFU) != 0)
+            continue;
+
+        ASSERT_GE(payload.size(), 2U);
+        EXPECT_EQ(payload[0], objectID);
+        EXPECT_EQ(payload[1], error);
+        return;
+    }
+
+    FAIL() << "No protocol error for object " << objectID;
+}
+
+// An output resource without a CWLOutputResource, like one whose monitor is gone.
+void CColorManagementTest::makeInertOutput(uint32_t id, UP<CWlOutput>& output) {
+    output = makeUnique<CWlOutput>(m_client, 4, id);
+    ASSERT_NE(output->resource(), nullptr);
+}
+
+TEST_F(CColorManagementTest, FailedDescriptionsAreNotReady) {
+    UP<CWlOutput> output;
+    ASSERT_NO_FATAL_FAILURE(makeInertOutput(3, output));
+
+    // Manager opcode 1 gets the CM output, whose opcode 1 creates a description that fails here.
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        2,
+        (16U << 16) | 1U,
+        4,
+        3,
+    }));
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        4,
+        (12U << 16) | 1U,
+        5,
+    }));
+    // Description opcode 1 gets its information.
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        5,
+        (12U << 16) | 1U,
+        6,
+    }));
+    ASSERT_NO_FATAL_FAILURE(expectProtocolError(5, WP_IMAGE_DESCRIPTION_V1_ERROR_NOT_READY));
+}
+
+TEST_F(CColorManagementTest, ParametricDescriptionsRequireTransferFunction) {
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        2,
+        (12U << 16) | 5U,
+        3,
+    }));
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        3,
+        (12U << 16) | 3U,
+        WP_COLOR_MANAGER_V1_PRIMARIES_SRGB,
+    }));
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        3,
+        12U << 16,
+        4,
+    }));
+    ASSERT_NO_FATAL_FAILURE(expectProtocolError(3, WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INCOMPLETE_SET));
+}
+
+TEST_F(CColorManagementTest, ParametricDescriptionsRequirePrimaries) {
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        2,
+        (12U << 16) | 5U,
+        3,
+    }));
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        3,
+        (12U << 16) | 1U,
+        WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ,
+    }));
+    ASSERT_NO_FATAL_FAILURE(sendRequest({
+        3,
+        12U << 16,
+        4,
+    }));
+    ASSERT_NO_FATAL_FAILURE(expectProtocolError(3, WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INCOMPLETE_SET));
 }
 
 TEST_F(CColorManagementTest, OmittedLinearLuminancesUseSDRDefaults) {

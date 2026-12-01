@@ -1627,7 +1627,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
 
     if (!skipCM) {
         const auto settings = g_pHyprRenderer->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
-                                                             ctx.m_data.pMonitor->m_sdrMinLuminance, source.useSurfacePolicy);
+                                                             ctx.m_data.pMonitor->m_sdrMinLuminance, source.useSurfacePolicy, data.sdrMonitorCopy);
 
         shaderFeatures |= SH_FEAT_CM;
 

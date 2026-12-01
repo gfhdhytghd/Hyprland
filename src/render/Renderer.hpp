@@ -131,6 +131,7 @@ namespace Render {
             ;
         };
         virtual SRenderResult               endRender(const std::function<void()>& renderingDoneCallback = {}) = 0;
+        virtual void                        submitImplicitSync()                                               = 0;
         virtual void                        abortRender();
         CRenderContext&                     context();
 
@@ -242,7 +243,8 @@ namespace Render {
         void                     preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion& fakeDamage);
 
         SCMSettings getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription, const NColorManagement::PImageDescription targetImageDescription,
-                                  SP<CWLSurfaceResource> surface = nullptr, bool modifySDR = false, float sdrMinLuminance = -1.0f, bool shouldUseSurface = false);
+                                  SP<CWLSurfaceResource> surface = nullptr, bool modifySDR = false, float sdrMinLuminance = -1.0f, bool shouldUseSurface = false,
+                                  bool sdrMonitorCopy = false);
         // Source TF after the render:cm_sdr_eotf policy, see Render::resolveSourceTF.
         NColorManagement::eTransferFunction effectiveSourceTF(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription, bool shouldUseSurface);
         void                                clearCMSettingsCache(CRenderContext& ctx);

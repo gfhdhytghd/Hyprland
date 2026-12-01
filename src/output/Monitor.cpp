@@ -638,6 +638,7 @@ bool CMonitor::reloadICC() {
         ErrorOverlay::overlay()->queueError(std::format("failed to apply icc {} to {}: {}", m_activeMonitorRule.m_iccFile, m_name, image.error()));
     } else if (const auto PROFILE = CImageDescription::from(*image); PROFILE) {
         m_imageDescription = PROFILE;
+        m_cmType           = NCMType::CM_SRGB;
         // an installed profile ends a fallback episode, see applyOutputEncoding
         reportCMFallback(CM_FALLBACK_NONE, m_configuredCMType);
     } else {
@@ -3222,8 +3223,8 @@ bool CMonitor::needsUnmodifiedCopy() {
     // the copy is a second color attachment, GLES2 has only one
     if (g_pHyprRenderer->glBackend() && g_pHyprRenderer->glBackend()->isLegacy())
         return false;
-    if (*PKEEP == 1)
-        return true;
+    if (*PKEEP != 2)
+        return *PKEEP == 1;
 
     const bool HAS_MODS = m_sdrMinLuminance != sc<float>(SDR_MIN_LUMINANCE) || (m_sdrBrightness > 0 && m_sdrBrightness != 1.0) || (m_sdrSaturation > 0 && m_sdrSaturation != 1.0);
 
@@ -3231,10 +3232,7 @@ bool CMonitor::needsUnmodifiedCopy() {
         return false;
 
     // TODO handle some FP16 cases
-    if (m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_ST2084_PQ && m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_HLG)
-        return false;
-
-    return *PKEEP == 2 ? true : needsACopyFB();
+    return m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ || m_imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_HLG;
 }
 
 bool CMonitor::useFP16() {

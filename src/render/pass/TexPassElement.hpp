@@ -51,7 +51,8 @@ class CTexPassElement : public IPassElement {
         std::optional<float>              ignoreAlpha;
         std::optional<bool>               blockBlurOptimization;
         std::optional<bool>               liveBlurOverride;
-        bool                              cmBackToSRGB = false;
+        bool                              cmBackToSRGB   = false;
+        bool                              sdrMonitorCopy = false;
 
         bool                              discardActive = false;
         bool                              allowCustomUV = false;
