@@ -7,31 +7,41 @@
 
 using namespace NColorManagement;
 
-static PImageDescription pqDescription(ePrimaries primaries = CM_PRIMARIES_BT2020) {
+static PImageDescription pqDescription() {
     return CImageDescription::from(SImageDescription{
         .transferFunction = CM_TRANSFER_FUNCTION_ST2084_PQ,
         .primariesNameSet = true,
-        .primariesNamed   = primaries,
-        .primaries        = getPrimaries(primaries),
+        .primariesNamed   = CM_PRIMARIES_BT2020,
+        .primaries        = getPrimaries(CM_PRIMARIES_BT2020),
         .luminances       = {.min = 0, .max = 10000, .reference = 203},
     });
 }
 
-TEST(CursorColorManagement, PlaneDescriptionUsesActiveCTMInput) {
-    const auto output = pqDescription();
-    const auto source = pqDescription(CM_PRIMARIES_SRGB);
-    EXPECT_EQ(Pointer::cursorPlaneDescription(output, source, true), source);
-    EXPECT_EQ(Pointer::cursorPlaneDescription(output, nullptr, true), output);
-    EXPECT_EQ(Pointer::cursorPlaneDescription(output, source, false), output);
+TEST(CursorColorManagement, LinearCTMUsesSourcePrimariesAndOutputEncoding) {
+    const auto source   = LINEAR_NN_IMAGE_DESCRIPTION;
+    auto       wide     = source->value();
+    wide.primariesNamed = CM_PRIMARIES_BT2020;
+    wide.primaries      = getPrimaries(CM_PRIMARIES_BT2020);
+    wide.maxCLL         = 80;
+    const auto output   = CImageDescription::from(wide);
+    const auto plane    = Pointer::cursorPlaneDescription(output, source, true);
+    EXPECT_EQ(plane->value().getPrimaries(), source->value().getPrimaries());
+    EXPECT_EQ(plane->value().transferFunction, output->value().transferFunction);
+    EXPECT_EQ(plane->value().luminances, output->value().luminances);
+    EXPECT_EQ(plane->value().maxCLL, output->value().maxCLL);
+    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, plane, true));
+    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(plane, plane, true));
+    EXPECT_NE(plane, Pointer::cursorPlaneDescription(output, output, true));
 }
 
-TEST(CursorColorManagement, BypassedCursorMustMatchPQBT709InputOnPQBT2020Output) {
+TEST(CursorColorManagement, CompatibleSRGBSourceKeepsGamma22OutputEncoding) {
+    EXPECT_EQ(Pointer::cursorPlaneDescription(DEFAULT_GAMMA22_IMAGE_DESCRIPTION, DEFAULT_SRGB_IMAGE_DESCRIPTION, true), DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
+}
+
+TEST(CursorColorManagement, InactiveCTMOrMissingSourceUsesOutput) {
     const auto output = pqDescription();
-    const auto source = pqDescription(CM_PRIMARIES_SRGB);
-    const auto plane  = Pointer::cursorPlaneDescription(output, source, true);
-    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, plane, true));
-    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(source, plane, true));
-    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(source, output, true));
+    EXPECT_EQ(Pointer::cursorPlaneDescription(output, nullptr, true), output);
+    EXPECT_EQ(Pointer::cursorPlaneDescription(output, DEFAULT_SRGB_IMAGE_DESCRIPTION, false), output);
 }
 
 TEST(CursorColorManagement, MatchingDescriptionsCopyExactly) {

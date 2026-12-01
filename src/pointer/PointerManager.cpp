@@ -557,7 +557,15 @@ bool CPointerManager::setHWCursorBuffer(SP<SMonitorPointerState> state, SP<Aquam
 
 SP<const NColorManagement::CImageDescription> Pointer::cursorPlaneDescription(const SP<const NColorManagement::CImageDescription>& output,
                                                                               const SP<const NColorManagement::CImageDescription>& ctmSource, bool noShaderCM) {
-    return noShaderCM && ctmSource ? ctmSource : output;
+    if (!noShaderCM || !ctmSource || output->getPrimaries() == ctmSource->getPrimaries())
+        return output;
+
+    auto        plane      = output->value();
+    const auto& source     = ctmSource->value();
+    plane.primariesNameSet = source.primariesNameSet;
+    plane.primariesNamed   = source.primariesNamed;
+    plane.primaries        = source.primaries;
+    return NColorManagement::CImageDescription::from(plane);
 }
 
 bool Pointer::cpuCursorCopyIsExact(const SP<const NColorManagement::CImageDescription>& source, const SP<const NColorManagement::CImageDescription>& planeDescription,
@@ -595,7 +603,7 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
         return nullptr;
     }
 
-    const auto PLANE_DESCRIPTION = cursorPlaneDescription(state->monitor->m_imageDescription, state->monitor->solitaryColorDescription(), state->monitor->doesNoShaderCM());
+    const auto PLANE_DESCRIPTION = state->monitor->doesNoShaderCM() ? state->monitor->m_fullscreenCursorPlane : state->monitor->m_imageDescription;
     bool       needsConversion   = false;
     if (shouldUseCpuBuffer) {
         static auto PENABLECM = CConfigValue<Config::BOOL>("render:cm_enabled");
