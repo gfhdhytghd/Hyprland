@@ -440,7 +440,7 @@ namespace Monitor {
 
         NColorManagement::PImageDescription    m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
         bool                                   m_noShaderCTM      = false; // sets drm CTM, restore needed
-        NColorManagement::PImageDescription    m_fullscreenCursorPlane;    // encoding for the staged fullscreen CTM
+        NColorManagement::PImageDescription    m_fullscreenCTMSource;      // source description the staged fullscreen CTM converts from
         bool                                   m_noShaderCM = false;       // the drm CTM performs the CM, shaders skip it
 
         bool                                   m_blurFBDirty        = true;

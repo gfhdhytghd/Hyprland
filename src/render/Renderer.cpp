@@ -2603,7 +2603,7 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
     const auto CTM_INPUTS       = pMonitor->fullscreenCTMInputs();
     const auto OLD_CTM          = pMonitor->m_output->state->state().ctm;
     const bool OLD_BYPASS       = pMonitor->m_noShaderCM;
-    const auto OLD_CURSOR_PLANE = OLD_BYPASS ? pMonitor->m_fullscreenCursorPlane : pMonitor->m_imageDescription;
+    const auto OLD_CURSOR_PLANE = Pointer::cursorPlaneDescription(pMonitor->m_imageDescription, pMonitor->m_fullscreenCTMSource, OLD_BYPASS);
     // user CTM changes schedule their own frame, see CMonitor::setCTM
     const bool USER_CTM_UPDATE = pMonitor->m_ctmUpdated;
 
@@ -2639,10 +2639,10 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
             // The shaders may only skip their conversion once the CTM that replaces it is staged.
             if (pMonitor->stageCTM(CTM)) {
                 LOG(Log::INFO, "[CM] Updating fullscreen CTM");
-                pMonitor->m_noShaderCTM           = true;
-                pMonitor->m_noShaderCM            = true;
-                pMonitor->m_fullscreenCursorPlane = Pointer::cursorPlaneDescription(pMonitor->m_imageDescription, pMonitor->solitaryColorDescription(), true);
-                pMonitor->m_ctmUpdated            = false;
+                pMonitor->m_noShaderCTM         = true;
+                pMonitor->m_noShaderCM          = true;
+                pMonitor->m_fullscreenCTMSource = pMonitor->solitaryColorDescription();
+                pMonitor->m_ctmUpdated          = false;
             } else
                 decision = fullscreenCTMWithoutConversion(CTM_INPUTS);
         }
@@ -2674,7 +2674,7 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
     pMonitor->m_previousFSWindow = FULLSCREEN_WINDOW;
 
     const bool bypassChanged = OLD_BYPASS != pMonitor->m_noShaderCM;
-    const auto CURSOR_PLANE  = pMonitor->m_noShaderCM ? pMonitor->m_fullscreenCursorPlane : pMonitor->m_imageDescription;
+    const auto CURSOR_PLANE  = Pointer::cursorPlaneDescription(pMonitor->m_imageDescription, pMonitor->m_fullscreenCTMSource, pMonitor->m_noShaderCM);
     if (OLD_CURSOR_PLANE != CURSOR_PLANE)
         Pointer::mgr()->onMonitorImageDescriptionChanged();
 

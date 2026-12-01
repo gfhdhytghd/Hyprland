@@ -18,16 +18,18 @@ static PImageDescription pqDescription() {
 }
 
 TEST(CursorColorManagement, LinearCTMUsesSourcePrimariesAndOutputEncoding) {
-    const auto source   = LINEAR_NN_IMAGE_DESCRIPTION;
-    auto       wide     = source->value();
-    wide.primariesNamed = CM_PRIMARIES_BT2020;
-    wide.primaries      = getPrimaries(CM_PRIMARIES_BT2020);
-    wide.maxCLL         = 80;
-    const auto output   = CImageDescription::from(wide);
-    const auto plane    = Pointer::cursorPlaneDescription(output, source, true);
+    const auto source         = LINEAR_NN_IMAGE_DESCRIPTION;
+    auto       wide           = source->value();
+    wide.primariesNamed       = CM_PRIMARIES_BT2020;
+    wide.primaries            = getPrimaries(CM_PRIMARIES_BT2020);
+    wide.maxCLL               = 80;
+    wide.luminances.reference = 100;
+    const auto output         = CImageDescription::from(wide);
+    const auto plane          = Pointer::cursorPlaneDescription(output, source, true);
     EXPECT_EQ(plane->value().getPrimaries(), source->value().getPrimaries());
     EXPECT_EQ(plane->value().transferFunction, output->value().transferFunction);
     EXPECT_EQ(plane->value().luminances, output->value().luminances);
+    EXPECT_FALSE(plane->value().luminances == source->value().luminances);
     EXPECT_EQ(plane->value().maxCLL, output->value().maxCLL);
     EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, plane, true));
     EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(plane, plane, true));

@@ -603,7 +603,7 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
         return nullptr;
     }
 
-    const auto PLANE_DESCRIPTION = state->monitor->doesNoShaderCM() ? state->monitor->m_fullscreenCursorPlane : state->monitor->m_imageDescription;
+    const auto PLANE_DESCRIPTION = cursorPlaneDescription(state->monitor->m_imageDescription, state->monitor->m_fullscreenCTMSource, state->monitor->doesNoShaderCM());
     bool       needsConversion   = false;
     if (shouldUseCpuBuffer) {
         static auto PENABLECM = CConfigValue<Config::BOOL>("render:cm_enabled");
