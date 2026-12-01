@@ -3128,10 +3128,13 @@ void CMonitor::clearScanoutCM() {
     applyColorLuts();
     // Restore the composited CTM in the same commit as the LUTs, the renderer recomputes a non-shader CTM on its next pass.
     stageCTM(m_ctm);
-    m_noShaderCTM = false;
-    m_noShaderCM  = false;
-    m_ctmUpdated  = false;
+    const bool CURSOR_PLANE_CHANGED = m_noShaderCM;
+    m_noShaderCTM                   = false;
+    m_noShaderCM                    = false;
+    m_ctmUpdated                    = false;
     m_previousFSWindow.reset();
+    if (CURSOR_PLANE_CHANGED)
+        Pointer::mgr()->onMonitorImageDescriptionChanged();
 }
 
 CMonitorState::CMonitorState(CMonitor* owner) : m_owner(owner) {

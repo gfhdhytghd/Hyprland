@@ -49,6 +49,17 @@ bool CDualKawaseBlurProvider::requiresLiveBlur() const noexcept {
     return m_material->requirements().liveBlur;
 }
 
+SBlurSDRModifiers Render::GL::effectiveBlurSDRModifiers(float sdrSaturation, float sdrBrightness, bool inHDR) {
+    if (!inHDR)
+        return {};
+
+    constexpr float MIN_SDR_MODIFIER = 0.001F;
+    return {
+        .saturation = sdrSaturation > 0.F ? std::max(sdrSaturation, MIN_SDR_MODIFIER) : 1.F,
+        .brightness = sdrBrightness > 0.F ? std::max(sdrBrightness, MIN_SDR_MODIFIER) : 1.F,
+    };
+}
+
 float Render::GL::dualKawaseDamageRadius(int64_t size, int64_t passes) {
     const auto blurPasses       = std::clamp(passes, sc<int64_t>(1), sc<int64_t>(8));
     const auto accumulatedScale = (1 << blurPasses) - 1;
@@ -110,7 +121,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
     if (!PPREPAREDFB)
         return nullptr;
 
-    auto currentRenderToFB = PMIRRORFB;
+    const auto SDR_MODIFIERS     = effectiveBlurSDRModifiers(m_renderData.pMonitor->m_sdrSaturation, m_renderData.pMonitor->m_sdrBrightness, m_renderData.pMonitor->inHDR());
+    auto       currentRenderToFB = PMIRRORFB;
 
     // Begin with base color adjustments - global brightness and contrast
     // TODO: make this a part of the first pass maybe to save on a drawcall?
@@ -138,10 +150,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 return nullptr;
 
             m_impl.passCMUniforms(shader, g_pHyprRenderer->workBufferImageDescription(ctx), getDefaultImageDescription(), false, -1.F, settings);
-            shader->setUniformFloat(SHADER_SDR_SATURATION,
-                                    m_renderData.pMonitor->m_sdrSaturation > 0 && m_renderData.pMonitor->inHDR() ? m_renderData.pMonitor->m_sdrSaturation : 1.0f);
-            shader->setUniformFloat(SHADER_SDR_BRIGHTNESS,
-                                    m_renderData.pMonitor->m_sdrBrightness > 0 && m_renderData.pMonitor->inHDR() ? m_renderData.pMonitor->m_sdrBrightness : 1.0f);
+            shader->setUniformFloat(SHADER_SDR_SATURATION, SDR_MODIFIERS.saturation);
+            shader->setUniformFloat(SHADER_SDR_BRIGHTNESS, SDR_MODIFIERS.brightness);
         } else
             shader = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_BLURPREPARE));
         if (!shader)
@@ -260,10 +270,8 @@ SP<CGLFramebuffer> CDualKawaseBlurProvider::blurGL(CRenderContext& ctx, SP<CGLFr
                 return nullptr;
 
             m_impl.passCMUniforms(shader, getDefaultImageDescription(), g_pHyprRenderer->workBufferImageDescription(ctx), false, -1.F, settings);
-            shader->setUniformFloat(SHADER_SDR_SATURATION,
-                                    m_renderData.pMonitor->m_sdrSaturation > 0 && m_renderData.pMonitor->inHDR() ? m_renderData.pMonitor->m_sdrSaturation : 1.0f);
-            shader->setUniformFloat(SHADER_SDR_BRIGHTNESS,
-                                    m_renderData.pMonitor->m_sdrBrightness > 0 && m_renderData.pMonitor->inHDR() ? m_renderData.pMonitor->m_sdrBrightness : 1.0f);
+            shader->setUniformFloat(SHADER_SDR_SATURATION, SDR_MODIFIERS.saturation);
+            shader->setUniformFloat(SHADER_SDR_BRIGHTNESS, SDR_MODIFIERS.brightness);
         } else
             shader = m_impl.useShader(m_impl.getShaderVariant(MATERIAL_REQUIREMENTS.finishFragment));
         if (!shader)
