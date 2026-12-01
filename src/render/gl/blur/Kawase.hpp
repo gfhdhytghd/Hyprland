@@ -26,5 +26,11 @@ namespace Render::GL {
         UP<IGLBlurMaterial> m_material;
     };
 
-    float dualKawaseDamageRadius(int64_t size, int64_t passes);
+    struct SBlurSDRModifiers {
+        float saturation = 1.F;
+        float brightness = 1.F;
+    };
+
+    SBlurSDRModifiers effectiveBlurSDRModifiers(float sdrSaturation, float sdrBrightness, bool inHDR);
+    float             dualKawaseDamageRadius(int64_t size, int64_t passes);
 }

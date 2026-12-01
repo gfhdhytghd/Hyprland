@@ -41,9 +41,11 @@ namespace Pointer {
 
     class CPointerTransformer;
 
-    // A CPU-copied cursor reaches the plane unconverted, so it's only exact where the renderer would skip CM as well.
-    bool cpuCursorCopyIsExact(const SP<const NColorManagement::CImageDescription>& source, const SP<const NColorManagement::CImageDescription>& output, bool cmEnabled,
-                              bool noShaderCM);
+    SP<const NColorManagement::CImageDescription> cursorPlaneDescription(const SP<const NColorManagement::CImageDescription>& output,
+                                                                         const SP<const NColorManagement::CImageDescription>& ctmSource, bool noShaderCM);
+
+    // A CPU copy leaves cursor pixels unchanged, so compare the source with the plane encoding before the CRTC applies its CTM.
+    bool cpuCursorCopyIsExact(const SP<const NColorManagement::CImageDescription>& source, const SP<const NColorManagement::CImageDescription>& planeDescription, bool cmEnabled);
 
     class CPointerManager {
       public:

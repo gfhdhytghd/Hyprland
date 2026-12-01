@@ -555,9 +555,14 @@ bool CPointerManager::setHWCursorBuffer(SP<SMonitorPointerState> state, SP<Aquam
     return true;
 }
 
-bool Pointer::cpuCursorCopyIsExact(const SP<const NColorManagement::CImageDescription>& source, const SP<const NColorManagement::CImageDescription>& output, bool cmEnabled,
-                                   bool noShaderCM) {
-    return !cmEnabled || noShaderCM || !source->needsCM(output);
+SP<const NColorManagement::CImageDescription> Pointer::cursorPlaneDescription(const SP<const NColorManagement::CImageDescription>& output,
+                                                                              const SP<const NColorManagement::CImageDescription>& ctmSource, bool noShaderCM) {
+    return noShaderCM && ctmSource ? ctmSource : output;
+}
+
+bool Pointer::cpuCursorCopyIsExact(const SP<const NColorManagement::CImageDescription>& source, const SP<const NColorManagement::CImageDescription>& planeDescription,
+                                   bool cmEnabled) {
+    return !cmEnabled || !source->needsCM(planeDescription);
 }
 
 void CPointerManager::onMonitorImageDescriptionChanged() {
@@ -590,7 +595,8 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
         return nullptr;
     }
 
-    bool needsConversion = false;
+    const auto PLANE_DESCRIPTION = cursorPlaneDescription(state->monitor->m_imageDescription, state->monitor->solitaryColorDescription(), state->monitor->doesNoShaderCM());
+    bool       needsConversion   = false;
     if (shouldUseCpuBuffer) {
         static auto PENABLECM = CConfigValue<Config::BOOL>("render:cm_enabled");
 
@@ -599,7 +605,7 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
             texture->m_imageDescription :
             (SURFACE && SURFACE->m_current.imageDescription ? SURFACE->m_current.imageDescription : NColorManagement::getDefaultImageDescription());
 
-        needsConversion = !cpuCursorCopyIsExact(SOURCE, state->monitor->m_imageDescription, *PENABLECM, state->monitor->doesNoShaderCM());
+        needsConversion = !cpuCursorCopyIsExact(SOURCE, PLANE_DESCRIPTION, *PENABLECM);
     }
 
     if (maxSize != Vector2D{-1, -1}) {
@@ -735,9 +741,7 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
         FB = RBO->getFB();
     }
 
-    // the cursor plane is blended after the FB is encoded into the output's colour space,
-    // so tag it - otherwise a raw sRGB cursor gets reinterpreted there, blinding on PQ
-    FB->setImageDescription(state->monitor->m_imageDescription);
+    FB->setImageDescription(PLANE_DESCRIPTION);
 
     CRegion damageRegion = {0, 0, INT_MAX, INT_MAX};
     if (!g_pHyprRenderer->beginFullFakeRender(state->monitor.lock(), damageRegion, FB))

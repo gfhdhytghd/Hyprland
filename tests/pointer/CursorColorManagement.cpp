@@ -7,35 +7,48 @@
 
 using namespace NColorManagement;
 
-static PImageDescription pqOutput() {
+static PImageDescription pqDescription(ePrimaries primaries = CM_PRIMARIES_BT2020) {
     return CImageDescription::from(SImageDescription{
         .transferFunction = CM_TRANSFER_FUNCTION_ST2084_PQ,
         .primariesNameSet = true,
-        .primariesNamed   = CM_PRIMARIES_BT2020,
+        .primariesNamed   = primaries,
+        .primaries        = getPrimaries(primaries),
         .luminances       = {.min = 0, .max = 10000, .reference = 203},
     });
 }
 
-TEST(CursorColorManagement, SRGBCursorCopiedOntoPQPlaneIsRejected) {
-    // raw sRGB white copied unchanged would be PQ code 1.0, i.e. 10000 nits
-    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, pqOutput(), true, false));
+TEST(CursorColorManagement, PlaneDescriptionUsesActiveCTMInput) {
+    const auto output = pqDescription();
+    const auto source = pqDescription(CM_PRIMARIES_SRGB);
+    EXPECT_EQ(Pointer::cursorPlaneDescription(output, source, true), source);
+    EXPECT_EQ(Pointer::cursorPlaneDescription(output, nullptr, true), output);
+    EXPECT_EQ(Pointer::cursorPlaneDescription(output, source, false), output);
+}
+
+TEST(CursorColorManagement, BypassedCursorMustMatchPQBT709InputOnPQBT2020Output) {
+    const auto output = pqDescription();
+    const auto source = pqDescription(CM_PRIMARIES_SRGB);
+    const auto plane  = Pointer::cursorPlaneDescription(output, source, true);
+    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, plane, true));
+    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(source, plane, true));
+    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(source, output, true));
 }
 
 TEST(CursorColorManagement, MatchingDescriptionsCopyExactly) {
-    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, DEFAULT_SRGB_IMAGE_DESCRIPTION, true, false));
-    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(pqOutput(), pqOutput(), true, false));
+    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, DEFAULT_SRGB_IMAGE_DESCRIPTION, true));
+    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(pqDescription(), pqDescription(), true));
 }
 
 TEST(CursorColorManagement, CMCursorSurfaceIsComparedToTheOutput) {
     // a cursor surface already in the output's encoding needs no conversion, but in sRGB it would
-    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(pqOutput(), pqOutput(), true, false));
-    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(pqOutput(), DEFAULT_SRGB_IMAGE_DESCRIPTION, true, false));
+    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(pqDescription(), pqDescription(), true));
+    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(pqDescription(), DEFAULT_SRGB_IMAGE_DESCRIPTION, true));
 }
 
-TEST(CursorColorManagement, FollowsTheRendererWhenItSkipsCM) {
-    // the GPU cursor path would not convert either, so the copy matches it
-    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, pqOutput(), false, false));
-    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, pqOutput(), true, true));
+TEST(CursorColorManagement, SRGBToPQCopyIsExactOnlyWithCMDisabled) {
+    EXPECT_TRUE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, pqDescription(), false));
+    // Raw sRGB white would reach the PQ plane as code 1.0 (10000 nits).
+    EXPECT_FALSE(Pointer::cpuCursorCopyIsExact(DEFAULT_SRGB_IMAGE_DESCRIPTION, pqDescription(), true));
 }
 
 TEST(CursorColorManagement, ReadbackPreservesRowsAlphaAndPaddedStride) {

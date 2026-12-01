@@ -2671,9 +2671,12 @@ void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
 
     pMonitor->m_previousFSWindow = FULLSCREEN_WINDOW;
 
+    const bool bypassChanged = OLD_BYPASS != pMonitor->m_noShaderCM;
+    if (bypassChanged)
+        Pointer::mgr()->onMonitorImageDescriptionChanged();
+
     // Staged signalling, a fullscreen CTM decision or a shader bypass change needs a frame that commits it, even without other damage.
-    if (!hdrMetadataEqual(oldMetadata, pMonitor->m_output->state->state().hdrMetadata) || OLD_BYPASS != pMonitor->m_noShaderCM ||
-        (!USER_CTM_UPDATE && OLD_CTM != pMonitor->m_output->state->state().ctm))
+    if (!hdrMetadataEqual(oldMetadata, pMonitor->m_output->state->state().hdrMetadata) || bypassChanged || (!USER_CTM_UPDATE && OLD_CTM != pMonitor->m_output->state->state().ctm))
         damageMonitor(pMonitor);
 }
 
