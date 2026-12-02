@@ -873,7 +873,7 @@ void IHyprRenderer::renderWindow(CRenderContext& ctx, PHLWINDOW pWindow, PHLMONI
             const auto PARENTFADEALPHA = renderdata.fadeAlpha;
 
             pWindow->popupHead()->breadthfirst(
-                [this, &ctx, &renderdata, PARENTFADEALPHA](WP<Desktop::View::CPopup> popup, void* data) {
+                [&ctx, &renderdata, PARENTFADEALPHA](WP<Desktop::View::CPopup> popup, void* data) {
                     if (!shouldRenderPopup(popup, renderdata.workspacePresentation.workspaceScene))
                         return;
 
@@ -2249,8 +2249,6 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     auto&                                        damageBlinkCleanup = pMonitor->m_damageBlinkCleanup; // because double-buffered
 
-    const float                                  ZOOMFACTOR = pMonitor->m_frameCursorZoom = pMonitor->m_cursorZoom->value();
-
     if (pMonitor->m_pixelSize.x < 1 || pMonitor->m_pixelSize.y < 1) {
         LOG(Log::ERR, "Refusing to render a monitor because of an invalid pixel size: {}", pMonitor->m_pixelSize);
         return;
@@ -2269,6 +2267,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     if (Animation::mgr())
         Animation::mgr()->frameTick();
+
+    // read after frameTick(), which can change the zoom. Sampled once so the fullscreen decision and the software cursor lock agree.
+    const float ZOOMFACTOR = pMonitor->m_frameCursorZoom = pMonitor->m_cursorZoom->value();
 
     {
         static bool once = true;
@@ -2374,7 +2375,9 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         renderOptions.useNearestNeighbor = false;
     }
 
-    const bool                                        ZOOM_DAMAGE_ENTIRE = pMonitor->m_zoomController.shouldDamageEntire(renderOptions.mouseZoomFactor);
+    // has to go through the damage ring, otherwise older buffers will keep the previous zoom
+    if (pMonitor->m_zoomController.shouldDamageEntire(renderOptions.mouseZoomFactor))
+        pMonitor->m_damage.damageEntire();
 
     CRegion                                           damage, finalDamage;
     std::optional<Monitor::CDamageRing::CTransaction> damageTransaction;
@@ -2389,8 +2392,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     });
 
     // if we have no tracking or full tracking, invalidate the entire monitor
-    if (*PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || pMonitor->m_forceFullFrames > 0 || damageBlinkCleanup > 0 ||
-        ZOOM_DAMAGE_ENTIRE)
+    if (*PDAMAGETRACKINGMODE == DAMAGE_TRACKING_NONE || *PDAMAGETRACKINGMODE == DAMAGE_TRACKING_MONITOR || pMonitor->m_forceFullFrames > 0 || damageBlinkCleanup > 0)
         damage = {0, 0, sc<int>(pMonitor->m_transformedSize.x) * 10, sc<int>(pMonitor->m_transformedSize.y) * 10};
 
     finalDamage = damage;

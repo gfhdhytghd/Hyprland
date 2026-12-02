@@ -3291,8 +3291,8 @@ TEST_F(COutputColorStateTest, ConfigReloadPublishesTheAutoHDROfferBeforeTheNextF
     EXPECT_EQ(ROOT->getPreferredImageDescription(), m_monitor->m_imageDescription);
 }
 
-// Third review, blocker 2: renderMonitor samples the cursor zoom before its pre-checks and animation tick, and takes the software cursor
-// lock from that sample. The conversion bypass must follow the same sample, not a zoom that changed in between.
+// Third review, blocker 2: renderMonitor samples the cursor zoom once, after its pre-checks and animation tick, and takes the software cursor
+// lock from that sample. The conversion bypass must follow the same sample, not the zoom from before the pre-checks.
 TEST_F(COutputColorStateTest, ConversionBypassFollowsTheZoomTheFrameSampled) {
     *CConfigValue<Config::INTEGER>("render:non_shader_cm").ptr() = NColorManagement::CM_NS_ALWAYS;
     auto content                                                 = m_monitor->m_imageDescription->value();
@@ -3301,21 +3301,35 @@ TEST_F(COutputColorStateTest, ConversionBypassFollowsTheZoomTheFrameSampled) {
     frame();
     ASSERT_TRUE(m_monitor->doesNoShaderCM());
 
-    m_monitor->m_cursorZoom->setValueAndWarp(2.F);
-    auto zoomOut = Event::bus()->m_events.render.preChecks.listen([this](PHLMONITOR) { m_monitor->m_cursorZoom->setValueAndWarp(1.F); });
+    float zoomDuringPreChecks = 2.F;
+    auto  setZoom = Event::bus()->m_events.render.preChecks.listen([this, &zoomDuringPreChecks](PHLMONITOR) { m_monitor->m_cursorZoom->setValueAndWarp(zoomDuringPreChecks); });
     // The frame resolves the colour state, then stops before drawing, which needs GL.
-    auto stop = Event::bus()->m_events.render.pre.listen([this](PHLMONITOR) {
+    auto       stop       = Event::bus()->m_events.render.pre.listen([this](PHLMONITOR) {
         m_monitor->m_damage.rotate();
         m_monitor->m_output->needsFrame = false;
     });
-    m_monitor->m_damage.rotate();
-    g_pCompositor->m_sessionActive = true;
-    g_pHyprRenderer->renderMonitor(m_monitor);
-    g_pCompositor->m_sessionActive = false;
+    const auto renderOnce = [this] {
+        m_monitor->m_damage.rotate();
+        m_monitor->m_output->needsFrame = true;
+        g_pCompositor->m_sessionActive  = true;
+        g_pHyprRenderer->renderMonitor(m_monitor);
+        g_pCompositor->m_sessionActive = false;
+    };
 
-    EXPECT_EQ(m_monitor->m_cursorZoom->value(), 1.F);
+    // Zooming in during the pre-checks: the frame samples the new zoom, so the software cursor rules out the bypass.
+    m_monitor->m_cursorZoom->setValueAndWarp(1.F);
+    renderOnce();
+    EXPECT_EQ(m_monitor->m_frameCursorZoom, 2.F);
     EXPECT_FALSE(m_monitor->m_fullscreenCTMInputs.coversFrame);
     EXPECT_FALSE(m_monitor->doesNoShaderCM());
+
+    // Zooming out during the pre-checks: the frame samples 1, so the bypass returns.
+    zoomDuringPreChecks = 1.F;
+    m_monitor->m_cursorZoom->setValueAndWarp(2.F);
+    renderOnce();
+    EXPECT_EQ(m_monitor->m_frameCursorZoom, 1.F);
+    EXPECT_TRUE(m_monitor->m_fullscreenCTMInputs.coversFrame);
+    EXPECT_TRUE(m_monitor->doesNoShaderCM());
 }
 
 // Third review, blocker 3: needsCM() and canNoShaderCM() answer for what is presented now, between frames too.
