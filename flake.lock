@@ -16,11 +16,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796090431,
-        "narHash": "sha256-ydLqfrPARi0Iyv/gCmMJ+elV2bhlgcuNWWFHP1HfBG4=",
+        "lastModified": 1796306412,
+        "narHash": "sha256-JyUKKSRQQqtvig5fNP+dZn6+zIpblRvHNGF9g9CzCKo=",
         "owner": "gfhdhytghd",
         "repo": "aquamarine",
-        "rev": "964da250b3fe272d9b0a0ff8700c49693c40ceed",
+        "rev": "00f6b63a7e6408cfdfe79c86b3647291d6523725",
         "type": "github"
       },
       "original": {
