@@ -8,9 +8,9 @@
 #include <hyprutils/os/FileDescriptor.hpp>
 
 namespace NCacheLogic {
-    std::filesystem::path repositoryPath(const std::filesystem::path& cacheRoot, std::string_view url);
+    std::filesystem::path repositoryPath(const std::filesystem::path& cacheRoot, std::string_view url, bool systemHeaders = false);
     std::filesystem::path workingRepositoryPath(bool experimentalCache, const std::filesystem::path& cacheRoot, const std::filesystem::path& tempRoot, std::string_view username,
-                                                std::string_view url);
+                                                std::string_view url, bool systemHeaders = false);
     bool                  repositoryNeedsUpdate(bool forceUpdate, std::string_view checkedOutHash, std::string_view storedHash);
     std::string           checkoutRepositoryRevisionCommand(const std::filesystem::path& repository, std::string_view revision);
     std::optional<std::filesystem::path> pluginOutputPath(const std::filesystem::path& repositoryRoot, std::string_view output);

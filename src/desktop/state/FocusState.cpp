@@ -168,13 +168,20 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
     const auto PMONITOR = pWindow->m_monitor.lock();
 
     if (!pWindow->m_workspace || !pWindow->m_workspace->visible()) {
-        const auto PWORKSPACE = pWindow->m_workspace;
+        const auto PWORKSPACE                          = pWindow->m_workspace;
+        const bool NEW_WORKSPACE_FOCUSED_WINDOW_CHANGE = PWORKSPACE->getLastFocusedWindow() != pWindow;
         // This is to fix incorrect feedback on the focus history.
         PWORKSPACE->rememberFocusedWindow(pWindow);
         if (PWORKSPACE->type() == Workspace::eWorkspaceType::SPECIAL)
-            m_focusMonitor->changeWorkspace(PWORKSPACE, false, true); // if special ws, open on current monitor
+            m_focusMonitor->changeWorkspace(PWORKSPACE,
+                                            NEW_WORKSPACE_FOCUSED_WINDOW_CHANGE ? static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE |
+                                                                                                                              Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE) :
+                                                                                  Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE); // if special ws, open on current monitor
         else if (PMONITOR)
-            PMONITOR->changeWorkspace(PWORKSPACE, false, true);
+            PMONITOR->changeWorkspace(PWORKSPACE,
+                                      NEW_WORKSPACE_FOCUSED_WINDOW_CHANGE ?
+                                          static_cast<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_WINDOW_FOCUS_CHANGE | Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE) :
+                                          Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
         // changeworkspace already calls focusWindow
         return;
     }
@@ -326,6 +333,23 @@ bool Desktop::isHardInputFocusReason(eFocusReason r) {
 
     static const auto PFOLLOW_FOCUS = CConfigValue<Config::INTEGER>("scrolling:follow_focus");
 
-    return r == FOCUS_REASON_NEW_WINDOW || r == FOCUS_REASON_KEYBIND || r == FOCUS_REASON_GHOSTS || ((*PFOLLOW_FOCUS == 1) ? (r == FOCUS_REASON_CLICK_UP) : false) ||
-        r == FOCUS_REASON_DESKTOP_STATE_CHANGE || r == FOCUS_REASON_UNMAP_WINDOW_TILING || r == FOCUS_REASON_SWITCH_TO_WINDOW_HARD;
+    // clang-format off
+    return r == FOCUS_REASON_NEW_WINDOW ||
+           r == FOCUS_REASON_KEYBIND ||
+           r == FOCUS_REASON_GHOSTS ||
+           r == FOCUS_REASON_DESKTOP_STATE_CHANGE ||
+           r == FOCUS_REASON_UNMAP_WINDOW_TILING ||
+           r & FOCUS_REASON_SWITCH_TO_WINDOW_HARD ||
+           ((*PFOLLOW_FOCUS == 1) ? (r == FOCUS_REASON_CLICK_UP) : false) ||
+           // if follow_focus != 0, focuswindow always moves scrolling view
+           // if follow_focus != 0, change in a group's current window state always moves scrolling view
+           // if follow_focus != 0, moving a window into group via the corresponding dispatches `moveintogroup`, `movewindoworgroup` always moves scrolling view
+           // if follow_focus != 0, moving focus via dispatches that cause switching to a specific window via calling switchToWindow(), such as movefocus, cyclenext, focuscurrentor(last/urgent); always moves scrolling view
+           ((*PFOLLOW_FOCUS) && (
+             r == FOCUS_REASON_DISPATCH_FOCUSWINDOW ||
+             r == FOCUS_REASON_GROUP_CURRENT_WINDOW_CHANGE ||
+             r == FOCUS_REASON_DISPATCH_MOVEWINDOWINTOGROUP ||
+             r == FOCUS_REASON_SWITCH_TO_WINDOW_SOFT
+           ));
+    // clang-format on
 }

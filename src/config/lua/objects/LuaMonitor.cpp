@@ -55,7 +55,10 @@ static int monitorSetWorkspace(lua_State* L) {
         ws = State::Workspace::state()->create(TARGET, ref->lock());
 
     State::Workspace::placementController()->moveWorkspaceToMonitor(ws, ref->lock(), true, false);
-    (*ref)->changeWorkspace(ws, false, true, Desktop::focusState()->monitor() != *ref);
+    (*ref)->changeWorkspace(ws,
+                            (Desktop::focusState()->monitor() != *ref) ?
+                                sc<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS) :
+                                Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
     ws->ready();
 
     return 0;
@@ -70,7 +73,7 @@ static int monitorSetSpecialWorkspace(lua_State* L) {
         selector = Internal::workspaceSelectorFromLuaSelectorOrObject(L, 2, "HLMonitor.set_special_workspace");
 
     if (!selector) {
-        (*ref)->setSpecialWorkspace(nullptr, true);
+        (*ref)->setSpecialWorkspace(nullptr, Monitor::WORKSPACE_CHANGE_NO_FOCUS);
         return 0;
     }
 
@@ -82,7 +85,7 @@ static int monitorSetSpecialWorkspace(lua_State* L) {
     if (!ws)
         ws = State::Workspace::state()->create(TARGET, ref->lock());
 
-    (*ref)->setSpecialWorkspace(ws, true);
+    (*ref)->setSpecialWorkspace(ws, Monitor::WORKSPACE_CHANGE_NO_FOCUS);
     ws->ready();
 
     return 0;

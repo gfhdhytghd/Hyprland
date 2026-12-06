@@ -15,7 +15,8 @@ enum eHeadersErrors {
     HEADERS_CORRUPTED,
     HEADERS_MISMATCHED,
     HEADERS_ABI_MISMATCH,
-    HEADERS_DUPLICATED
+    HEADERS_DUPLICATED,
+    HEADERS_MANAGED
 };
 
 enum eNotifyIcons {
@@ -79,6 +80,7 @@ class CPluginManager {
     bool        m_bNoShallow         = false;
     bool        m_bNoNix             = false;
     bool        m_bExperimentalCache = false;
+    bool        m_bSystemHeaders     = false;
     std::string m_szCustomHlUrl, m_szUsername, m_szArgv0;
     size_t      m_jobs = 0;
 

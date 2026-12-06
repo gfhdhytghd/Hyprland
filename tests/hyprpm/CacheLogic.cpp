@@ -61,6 +61,9 @@ TEST(HyprpmCacheLogic, KeepsDefaultWorkingDirectory) {
 
     EXPECT_EQ(workingRepositoryPath(false, CACHE_ROOT, TEMP_ROOT, "alice", URL), TEMP_ROOT / "alice");
     EXPECT_EQ(workingRepositoryPath(true, CACHE_ROOT, TEMP_ROOT, "alice", URL), repositoryPath(CACHE_ROOT, URL));
+    EXPECT_EQ(workingRepositoryPath(false, CACHE_ROOT, TEMP_ROOT, "alice", URL, true), TEMP_ROOT / "alice");
+    EXPECT_EQ(workingRepositoryPath(true, CACHE_ROOT, TEMP_ROOT, "alice", URL, true), repositoryPath(CACHE_ROOT, URL, true));
+    EXPECT_NE(repositoryPath(CACHE_ROOT, URL), repositoryPath(CACHE_ROOT, URL, true));
 }
 
 TEST(HyprpmCacheLogic, UsesStableUrlCacheKey) {

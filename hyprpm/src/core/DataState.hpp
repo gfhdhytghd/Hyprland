@@ -5,8 +5,10 @@
 #include "Plugin.hpp"
 
 struct SGlobalState {
-    std::string headersAbiCompiled = "";
-    bool        dontWarnInstall    = false;
+    std::string headersAbiCompiled        = "";
+    bool        dontWarnInstall           = false;
+    bool        useSystemHeaders          = false;
+    bool        headerSourceChangePending = false;
 };
 
 namespace DataState {
@@ -15,11 +17,14 @@ namespace DataState {
     std::string                        getHeadersPath();
     std::vector<std::filesystem::path> getPluginStates();
     void                               ensureStateStoreExists();
-    void                               addNewPluginRepo(const SPluginRepository& repo, bool installFromValidatedFD);
-    void                               removePluginRepo(const SPluginRepoIdentifier& identifier);
+    bool                               isSafeRepoName(const std::string& name);
+    bool                               containedInDirectory(const std::filesystem::path& root, const std::filesystem::path& candidate);
+    bool                               addNewPluginRepo(const SPluginRepository& repo, bool installFromValidatedFD);
+    bool                               removePluginRepo(const SPluginRepoIdentifier& identifier);
     bool                               pluginRepoExists(const SPluginRepoIdentifier& identifier);
-    void                               updateGlobalState(const SGlobalState& state);
+    bool                               updateGlobalState(const SGlobalState& state);
     void                               purgeAllCache(bool purgeRepositoryCache);
+    SGlobalState                       readGlobalState();
     SGlobalState                       getGlobalState();
     bool                               setPluginEnabled(const SPluginRepoIdentifier& identifier, bool enabled);
     std::vector<SPluginRepository>     getAllRepositories();

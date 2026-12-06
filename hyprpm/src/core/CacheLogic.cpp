@@ -15,7 +15,7 @@ namespace NCacheLogic {
     }
 
     // Keyed by URL so repositories sharing a name do not collide. FNV-1a is used instead of std::hash because this key is persisted on disk.
-    std::filesystem::path repositoryPath(const std::filesystem::path& cacheRoot, std::string_view url) {
+    std::filesystem::path repositoryPath(const std::filesystem::path& cacheRoot, std::string_view url, bool systemHeaders) {
         uint64_t hash = 14695981039346656037ULL;
 
         for (const auto c : url) {
@@ -23,12 +23,13 @@ namespace NCacheLogic {
             hash *= 1099511628211ULL;
         }
 
-        return cacheRoot / std::format("{:016x}", hash);
+        // Separate incremental build files compiled against different header sources.
+        return cacheRoot / std::format("{:016x}{}", hash, systemHeaders ? "-system-headers" : "");
     }
 
     std::filesystem::path workingRepositoryPath(bool experimentalCache, const std::filesystem::path& cacheRoot, const std::filesystem::path& tempRoot, std::string_view username,
-                                                std::string_view url) {
-        return experimentalCache ? repositoryPath(cacheRoot, url) : tempRoot / username;
+                                                std::string_view url, bool systemHeaders) {
+        return experimentalCache ? repositoryPath(cacheRoot, url, systemHeaders) : tempRoot / username;
     }
 
     bool repositoryNeedsUpdate(bool forceUpdate, std::string_view checkedOutHash, std::string_view storedHash) {

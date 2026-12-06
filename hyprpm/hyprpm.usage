@@ -8,6 +8,7 @@ hyprpm [<FLAGS>]... <ARGUMENT>
         |   (--no-shallow | -s)         "Disable shallow cloning of Hyprland sources"
         |   (--experimental-cache)      "Persist plugin repositories and their build caches locally"
         |   (--job <JOBS>)              "Set the maximum number of parallel build jobs"
+        |   (--system-headers)          "With update, use system-installed Hyprland headers instead of cloning sources"
         ;
 
 <ARGUMENT> ::= (add)                    "Install a new plugin repository from git"
