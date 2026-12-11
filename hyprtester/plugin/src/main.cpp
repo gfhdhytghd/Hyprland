@@ -2351,6 +2351,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     // init keyboard2
     g_keyboard2 = CTestKeyboard::create(false);
     g_pInputManager->newKeyboard(g_keyboard2);
+    g_pInputManager->updateCapabilities();
 
     return {"hyprtestplugin", "hyprtestplugin", "Vaxry", "1.0"};
 }
