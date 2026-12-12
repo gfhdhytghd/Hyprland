@@ -35,7 +35,15 @@ std::optional<NCMType::eCMType> NColorManagement::autoHDRCMType(const SOutputEnc
     if (NCMType::isHDR(resolveConfiguredCMType(inputs.rule, inputs.caps).cmType))
         return std::nullopt;
 
-    return inputs.autoHDR == 2 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR;
+    return inputs.autoHDR == 2 || inputs.autoHDR == 4 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR;
+}
+
+std::optional<NCMType::eCMType> NColorManagement::autoHDROfferCMType(const SOutputEncodingInputs& inputs) {
+    // Only prefer_hdr and prefer_hdredid make the HDR description the fullscreen window's preferred one, hdr and hdredid wait for the app to pick HDR.
+    if (inputs.autoHDR < 3)
+        return std::nullopt;
+
+    return autoHDRCMType(inputs);
 }
 
 bool NColorManagement::autoHDRApplicable(const SOutputEncodingInputs& inputs) {

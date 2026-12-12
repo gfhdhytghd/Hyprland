@@ -1,6 +1,7 @@
 #include "Monitor.hpp"
 #include "../helpers/cm/Luminance.hpp"
 #include "../helpers/cm/OutputEncoding.hpp"
+#include "MonitorScale.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
 #include "../helpers/MiscFunctions.hpp"
@@ -1049,23 +1050,16 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
     m_setScale = m_scale;
 
-    Vector2D logicalSize = m_pixelSize / m_scale;
-    if (!*PDISABLESCALECHECKS && (logicalSize.x != std::round(logicalSize.x) || logicalSize.y != std::round(logicalSize.y))) {
-        // invalid scale, will produce fractional pixels.
-        // find the nearest valid.
-
-        float    searchScale = std::round(m_scale * 120.0);
-        bool     found       = false;
-
-        double   scaleZero = searchScale / 120.0;
-
-        Vector2D logicalZero = m_pixelSize / scaleZero;
-        if (logicalZero == logicalZero.round())
-            m_scale = scaleZero;
+    if (!*PDISABLESCALECHECKS) {
+        if (const auto scale = cleanScale(m_pixelSize, m_scale))
+            m_scale = *scale;
         else {
+            // Invalid scale, find the nearest one that produces integral logical pixels.
+            float searchScale = std::round(m_scale * SCALE_DENOMINATOR);
+            bool  found       = false;
             for (size_t i = 1; i < 90; ++i) {
-                double   scaleUp   = (searchScale + i) / 120.0;
-                double   scaleDown = (searchScale - i) / 120.0;
+                double   scaleUp   = (searchScale + i) / SCALE_DENOMINATOR;
+                double   scaleDown = (searchScale - i) / SCALE_DENOMINATOR;
 
                 Vector2D logicalUp   = m_pixelSize / scaleUp;
                 Vector2D logicalDown = m_pixelSize / scaleDown;
@@ -1084,7 +1078,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
 
             if (!found) {
                 if (autoScale)
-                    m_scale = std::round(scaleZero);
+                    m_scale = std::round(searchScale / SCALE_DENOMINATOR);
                 else {
                     LOG(Log::ERR, "Invalid scale passed to monitor, {} failed to find a clean divisor", m_scale);
                     ErrorOverlay::overlay()->queueError(std::format("Invalid scale passed to monitor {}, failed to find a clean divisor", m_name));
@@ -2656,7 +2650,7 @@ std::optional<NColorManagement::PImageDescription> CMonitor::getFSImageDescripti
     return SURF ? SURF->m_current.imageDescription : getDefaultImageDescription();
 }
 
-// the HDR description auto HDR would switch to, offered to the fullscreen surface so it can trigger the switch
+// the HDR description auto HDR would switch to, offered to the fullscreen surface with the prefer_* values so it can trigger the switch
 std::optional<NColorManagement::PImageDescription> CMonitor::getAutoHDRImageDescription(const SP<CWLSurfaceResource>& surface) {
     // Decided with the switch's window and eligibility, evaluated now: settings can change between frames, e.g. on a config reload whose
     // feedback recheck runs before the next frame. Frames and rule changes publish offer changes, see updateAutoHDROffer.
@@ -2664,7 +2658,7 @@ std::optional<NColorManagement::PImageDescription> CMonitor::getAutoHDRImageDesc
     if (!WINDOW || !WINDOW->wlSurface() || WINDOW->wlSurface()->resource() != surface)
         return {};
 
-    const auto OFFER = autoHDRCMType(outputEncodingInputs(colorCapabilities()));
+    const auto OFFER = autoHDROfferCMType(outputEncodingInputs(colorCapabilities()));
     if (!OFFER)
         return {};
 
@@ -2714,7 +2708,7 @@ NColorManagement::SOutputEncodingInputs CMonitor::outputEncodingInputs(const NCo
 
 bool CMonitor::updateAutoHDROffer() {
     // The fullscreen surface's preferred description depends on the window auto HDR offers it to, see getAutoHDRImageDescription().
-    const auto OFFER        = autoHDRCMType(outputEncodingInputs(colorCapabilities()));
+    const auto OFFER        = autoHDROfferCMType(outputEncodingInputs(colorCapabilities()));
     const auto OFFER_WINDOW = OFFER ? m_fullscreenColorSource.window.lock() : nullptr;
     if (OFFER_WINDOW == m_autoHDRWindow && OFFER == m_autoHDROffer)
         return false;

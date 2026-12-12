@@ -202,7 +202,7 @@ TEST(OutputEncoding, DecisionTable) {
 TEST(OutputEncoding, InvariantsHoldForEveryInput) {
     for (const auto rule :
          {NCMType::CM_AUTO, NCMType::CM_SRGB, NCMType::CM_WIDE, NCMType::CM_EDID, NCMType::CM_HDR, NCMType::CM_HDR_EDID, NCMType::CM_DCIP3, NCMType::CM_DP3, NCMType::CM_ADOBE}) {
-        for (const int64_t autoHDR : {0, 1, 2}) {
+        for (const int64_t autoHDR : {0, 1, 2, 3, 4}) {
             for (const auto content : {FS_CONTENT_NONE, FS_CONTENT_SDR, FS_CONTENT_HDR}) {
                 for (int flags = 0; flags < 512; ++flags) {
                     SOutputEncodingInputs in   = inputs(rule, autoHDR, content);
@@ -252,6 +252,11 @@ TEST(OutputEncoding, InvariantsHoldForEveryInput) {
                     const auto HDR  = resolveOutputEncoding(withHDR);
                     EXPECT_EQ(autoHDRCMType(in).has_value(), HDR.autoHDR);
                     EXPECT_EQ(autoHDRCMType(in).value_or(BASELINE), HDR.cmType);
+                    // hdredid and prefer_hdredid switch to the EDID primaries, hdr and prefer_hdr to the BT.2020 preset.
+                    if (HDR.autoHDR)
+                        EXPECT_EQ(HDR.cmType, autoHDR == 2 || autoHDR == 4 ? NCMType::CM_HDR_EDID : NCMType::CM_HDR);
+                    // Only the prefer_* values offer it as the preferred description, hdr and hdredid wait for the app to pick HDR.
+                    EXPECT_EQ(autoHDROfferCMType(in), autoHDR >= 3 ? autoHDRCMType(in) : std::nullopt);
 
                     // CMonitor::outputEncodingInputs reads the window rule and searches the content only where auto HDR could act.
                     if (!autoHDRApplicable(in)) {

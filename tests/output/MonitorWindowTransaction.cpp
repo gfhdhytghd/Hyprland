@@ -3137,8 +3137,9 @@ TEST_F(COutputColorStateTest, CursorZoomKeepsShaderCMOnItsFirstFrame) {
 // Second review, finding 3: a monitor rule change publishes the auto HDR offer together with the description. A preferred-description
 // request before the next frame must not get the PQ description for an output that can no longer switch to it.
 TEST_F(COutputColorStateTest, PreferredDescriptionFollowsARuleChangeBeforeTheNextFrame) {
-    const auto ROOT = makeFullscreenWindow(m_monitor->m_imageDescription);
-    const auto HDR  = m_monitor->getHDRImageDescription(NCMType::CM_HDR);
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 3;
+    const auto ROOT                                            = makeFullscreenWindow(m_monitor->m_imageDescription);
+    const auto HDR                                             = m_monitor->getHDRImageDescription(NCMType::CM_HDR);
     frame();
     ASSERT_EQ(ROOT->getPreferredImageDescription(), HDR);
 
@@ -3316,8 +3317,9 @@ TEST_F(COutputColorStateTest, AutoOffAndCapabilityWithdrawalRestoreTheBaseline) 
 // Third review, blocker 1: a config reload rechecks the held feedback objects before the next frame. The preferred description must
 // already follow the reloaded setting, and the frame after it must not change it again.
 TEST_F(COutputColorStateTest, ConfigReloadPublishesTheAutoHDROfferBeforeTheNextFrame) {
-    const auto ROOT = makeFullscreenWindow(m_monitor->m_imageDescription);
-    const auto HDR  = m_monitor->getHDRImageDescription(NCMType::CM_HDR);
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 3;
+    const auto ROOT                                            = makeFullscreenWindow(m_monitor->m_imageDescription);
+    const auto HDR                                             = m_monitor->getHDRImageDescription(NCMType::CM_HDR);
     frame();
     ASSERT_EQ(ROOT->getPreferredImageDescription(), HDR);
 
@@ -3488,7 +3490,7 @@ TEST_F(COutputColorStateTest, ReloadedOfferIsRetractedByTheNextFrame) {
     };
     ASSERT_EQ(preferredChanges(), 0);
 
-    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 1;
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 3;
     Event::bus()->m_events.config.reloaded.emit();
     EXPECT_EQ(preferredChanges(), 1);
     EXPECT_EQ(ROOT->getPreferredImageDescription(), m_monitor->getHDRImageDescription(NCMType::CM_HDR));
@@ -3500,4 +3502,42 @@ TEST_F(COutputColorStateTest, ReloadedOfferIsRetractedByTheNextFrame) {
 
     frame();
     EXPECT_EQ(preferredChanges(), 0);
+}
+
+// cm_auto_hdr hdr and hdredid switch for an app that picks HDR itself but don't make HDR its preferred description. The prefer_* values
+// do, and moving between them publishes the change on reload.
+TEST_F(COutputColorStateTest, OnlyPreferValuesOfferTheHDRDescription) {
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 1;
+    const auto ROOT                                            = makeFullscreenWindow(m_monitor->m_imageDescription);
+    const auto SDR                                             = m_monitor->m_imageDescription;
+    frame();
+    EXPECT_FALSE(m_monitor->m_autoHDROffer.has_value());
+    EXPECT_EQ(ROOT->getPreferredImageDescription(), SDR);
+
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 4;
+    Event::bus()->m_events.config.reloaded.emit();
+    EXPECT_EQ(m_monitor->m_autoHDROffer, NCMType::CM_HDR_EDID);
+    EXPECT_EQ(ROOT->getPreferredImageDescription(), m_monitor->getHDRImageDescription(NCMType::CM_HDR_EDID));
+
+    // a no_auto_hdr change on the same fullscreen window retracts and restores the offer on the next frame
+    m_window->m_ruleApplicator->noAutoHDR().set(true, Desktop::Types::PRIORITY_SET_PROP);
+    frame();
+    EXPECT_FALSE(m_monitor->m_autoHDROffer.has_value());
+    EXPECT_EQ(ROOT->getPreferredImageDescription(), SDR);
+    m_window->m_ruleApplicator->noAutoHDR().unset(Desktop::Types::PRIORITY_SET_PROP);
+    frame();
+    EXPECT_EQ(m_monitor->m_autoHDROffer, NCMType::CM_HDR_EDID);
+    EXPECT_EQ(ROOT->getPreferredImageDescription(), m_monitor->getHDRImageDescription(NCMType::CM_HDR_EDID));
+
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 2;
+    Event::bus()->m_events.config.reloaded.emit();
+    EXPECT_FALSE(m_monitor->m_autoHDROffer.has_value());
+    EXPECT_EQ(ROOT->getPreferredImageDescription(), SDR);
+
+    // the switch itself still follows content the app tags as HDR
+    *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 1;
+    present(ROOT, pqContent(500));
+    frame();
+    EXPECT_TRUE(m_monitor->inHDR());
+    EXPECT_FALSE(m_monitor->m_autoHDROffer.has_value());
 }

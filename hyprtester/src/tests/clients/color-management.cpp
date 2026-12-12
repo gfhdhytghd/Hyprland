@@ -76,7 +76,7 @@ TEST_CASE(colorManagementFeedbackSurvivesLastOutputRemoval) {
         getFromSocket("/reload");
         Tests::sync();
     });
-    OK(getFromSocket("/eval hl.config({ render = { cm_auto_hdr = 1 } })"));
+    OK(getFromSocket("/eval hl.config({ render = { cm_auto_hdr = 3 } })"));
     for (const auto& output : outputs) {
         if (output == "HEADLESS-1")
             continue;

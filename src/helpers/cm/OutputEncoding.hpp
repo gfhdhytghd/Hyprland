@@ -45,7 +45,7 @@ namespace NColorManagement {
         NCMType::eCMType         rule       = NCMType::CM_SRGB; // the cm of the last successfully applied monitor rule, before capability fallbacks
         bool                     iccProfile = false;            // the installed output description is an ICC profile, which overrides cm
         SOutputColorCapabilities caps;
-        int64_t                  autoHDR    = 0;     // render:cm_auto_hdr, 0 off, 1 hdr, 2 hdredid
+        int64_t                  autoHDR    = 0;     // render:cm_auto_hdr, 0 off, 1 hdr, 2 hdredid, 3 prefer_hdr, 4 prefer_hdredid
         bool                     fullscreen = false; // a fullscreen window is presented on the output
         bool                     noAutoHDR  = false; // the fullscreen window's no_auto_hdr rule
         eFullscreenContent       content    = FS_CONTENT_NONE;
@@ -69,6 +69,8 @@ namespace NColorManagement {
 
     // The HDR preset auto HDR switches to while the fullscreen window shows HDR content, if auto HDR may act on this output.
     std::optional<NCMType::eCMType> autoHDRCMType(const SOutputEncodingInputs& inputs);
+    // The HDR preset offered as the fullscreen window's preferred description, only with the prefer_* values of render:cm_auto_hdr.
+    std::optional<NCMType::eCMType> autoHDROfferCMType(const SOutputEncodingInputs& inputs);
     // Whether auto HDR would act on this output with shader CM, ignoring the window's no_auto_hdr rule and content: only then do the
     // rule and the content matter, and the surface tree has to be searched for the content's description.
     bool            autoHDRApplicable(const SOutputEncodingInputs& inputs);
