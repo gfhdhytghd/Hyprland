@@ -477,7 +477,8 @@ ActionResult Actions::moveFocus(Math::eDirection dir) {
         }
     }
 
-    if (PWINDOWTOCHANGETO) {
+    // cycling can hand back the current window when there's nothing else, let the monitor fallback run then
+    if (PWINDOWTOCHANGETO && PWINDOWTOCHANGETO != PLASTWINDOW) {
         switchToWindow(PWINDOWTOCHANGETO,
                        (*PFULLCYCLE && *PNEWTAKESOVERFS == 1) && Fullscreen::controller()->isFullscreen(PLASTWINDOW) && !Fullscreen::controller()->layoutManagedFS(PLASTWINDOW));
         return {};
@@ -549,8 +550,12 @@ ActionResult Actions::focus(PHLWINDOW window) {
     updateRelativeCursorCoords();
 
     if (Desktop::focusState()->monitor() && Desktop::focusState()->monitor()->m_activeWorkspace != window->m_workspace &&
-        Desktop::focusState()->monitor()->m_activeSpecialWorkspace != window->m_workspace) // NOLINTNEXTLINE
+        Desktop::focusState()->monitor()->m_activeSpecialWorkspace != window->m_workspace) {
+        // the workspace change focuses its last window, don't let that pollute the focus history
+        PWORKSPACE->rememberFocusedWindow(window);
+        // NOLINTNEXTLINE
         Actions::changeWorkspace(PWORKSPACE);
+    }
 
     Desktop::focusState()->fullWindowFocus(window, Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW, nullptr, false);
     window->warpCursor();
@@ -586,6 +591,9 @@ ActionResult Actions::swapInDirection(Math::eDirection dir, std::optional<PHLWIN
 
     if (!PWINDOWTOCHANGETO || PWINDOWTOCHANGETO == window)
         return actionError("No window to swap with in that direction", eActionErrorLevel::INFO, eActionErrorCode::NOT_FOUND);
+
+    if (Fullscreen::controller()->isFullscreen(PWINDOWTOCHANGETO))
+        return actionError("Can't swap with a fullscreen window", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
     updateRelativeCursorCoords();
     g_layoutManager->switchTargets(window->layoutTarget(), PWINDOWTOCHANGETO->layoutTarget(), true);

@@ -1659,6 +1659,35 @@ TEST_CASE(pinnedRetainsPositionOnWorkspaceChange) {
     }
 }
 
+TEST_CASE(pinnedStaysOnItsMonitorWhenFocusingMonitor) {
+    getFromSocket("/output remove HYPRTEST-PINMON");
+    OK(getFromSocket("/eval hl.monitor({ output = 'HEADLESS-2', mode = '1920x1080@60', position = '0x0', scale = '1' })"));
+    OK(getFromSocket("/eval hl.monitor({ output = 'HYPRTEST-PINMON', mode = '1920x1080@60', position = '1920x0', scale = '1' })"));
+    OK(getFromSocket("/output create headless HYPRTEST-PINMON"));
+    OK(getFromSocket("/eval hl.config({ cursor = { no_warps = true } })"));
+
+    CScopeGuard guard = {[&]() {
+        Tests::killAllWindows();
+        getFromSocket("/output remove HYPRTEST-PINMON");
+    }};
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ monitor = 'HYPRTEST-PINMON' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '2' })"));
+    SPAWN_KITTY("pinned_on_second");
+    OK(getFromSocket("/dispatch hl.dsp.window.float({ action = 'enable' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.pin()"));
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ monitor = 'HEADLESS-2' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '1' })"));
+
+    // focusing the monitor focuses the pinned window while the old monitor is still the focused one
+    OK(getFromSocket("/dispatch hl.dsp.focus({ monitor = 'HYPRTEST-PINMON' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '5' })"));
+
+    EXPECT(getFromSocket("/repl hl.get_window('class:pinned_on_second').workspace.name"), "5");
+    EXPECT(getFromSocket("/repl hl.get_window('class:pinned_on_second').monitor.name"), "HYPRTEST-PINMON");
+}
+
 TEST_CASE(monitorrule) {
     if (getFromSocket("/monitors all").contains("HEADLESS-3"))
         OK(getFromSocket("/output remove HEADLESS-3"));
@@ -2366,6 +2395,61 @@ TEST_CASE(specialWorkspacePinnedWindowUnmapFallback) {
 
     OK(getFromSocket("/dispatch hl.dsp.workspace.toggle_special('fallback')"));
     Tests::killAllWindows();
+}
+
+TEST_CASE(centerDuringSpecialWorkspaceMapDoesNotCrash) {
+    // Lua handlers may run during mapWindow, before the window's target has a space
+    CScopeGuard guard = {[&]() {
+        if (getFromSocket("/monitors").contains("(special:center_on_map)"))
+            getFromSocket("/dispatch hl.dsp.workspace.toggle_special('center_on_map')");
+
+        Tests::killAllWindows();
+    }};
+
+    OK(getFromSocket("/eval hl.window_rule({ match = { class = 'kitty_center_on_map' }, float = true, workspace = 'special:center_on_map' })"));
+    OK(getFromSocket("/eval _G.hyprtester_center_on_map_sub = hl.on('workspace.special_active', function(ws) if ws then "
+                     "hl.dispatch(hl.dsp.window.center({ window = 'class:kitty_center_on_map' })) end end)"));
+
+    SPAWN_KITTY("kitty_center_on_map");
+
+    EXPECT_CONTAINS(getFromSocket("/clients"), "class: kitty_center_on_map");
+}
+
+TEST_CASE(swapInDirectionRejectsFullscreenTarget) {
+    getFromSocket("/output remove HYPRTEST-SWAPFS");
+    OK(getFromSocket("/eval hl.monitor({ output = 'HEADLESS-2', mode = '1920x1080@60', position = '0x0', scale = '1' })"));
+    OK(getFromSocket("/eval hl.monitor({ output = 'HYPRTEST-SWAPFS', mode = '1920x1080@60', position = '1920x0', scale = '1' })"));
+    OK(getFromSocket("/output create headless HYPRTEST-SWAPFS"));
+
+    CScopeGuard guard = {[&]() {
+        Tests::killAllWindows();
+        getFromSocket("/output remove HYPRTEST-SWAPFS");
+    }};
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ monitor = 'HYPRTEST-SWAPFS' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '2' })"));
+    SPAWN_KITTY("swap_fs_target");
+    OK(getFromSocket("/dispatch hl.dsp.window.fullscreen({ mode = 'fullscreen', action = 'set' })"));
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ monitor = 'HEADLESS-2' })"));
+    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = '1' })"));
+    SPAWN_KITTY("swap_fs_source");
+
+    EXPECT_NOT(getFromSocket("/dispatch hl.dsp.window.swap({ direction = 'right' })"), "ok");
+
+    {
+        const auto ACTIVE = getFromSocket("/activewindow");
+        EXPECT_CONTAINS(ACTIVE, "class: swap_fs_source");
+        EXPECT_CONTAINS(ACTIVE, "workspace: 1 (1)");
+    }
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:swap_fs_target' })"));
+
+    {
+        const auto ACTIVE = getFromSocket("/activewindow");
+        EXPECT_CONTAINS(ACTIVE, "workspace: 2 (2)");
+        EXPECT_CONTAINS(ACTIVE, "fullscreen: 2");
+    }
 }
 
 TEST_CASE(windowRuleBorderColors) {

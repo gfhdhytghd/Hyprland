@@ -795,13 +795,7 @@ void CScrollingAlgorithm::removeTarget(SP<ITarget> target) {
     if (m_scrollingFullscreenHandler->isFullscreen(target, std::nullopt, std::nullopt))
         Fullscreen::controller()->setFullscreenMode(target->window(), Fullscreen::FSMODE_NONE);
 
-    if (!m_scrollingData->next(DATA->column.lock()) && DATA->column->targetDatas.size() <= 1) {
-        // move the view if this is the last column
-        const auto   USABLE         = usableArea();
-        const bool   isPrimaryHoriz = m_scrollingData->controller->isPrimaryHorizontal();
-        const double usablePrimary  = isPrimaryHoriz ? USABLE.w : USABLE.h;
-        m_scrollingData->controller->adjustOffset(-(usablePrimary * DATA->column->getColumnWidth()));
-    }
+    m_lastRemoved = {.removed = target, .neighbor = neighborOf(DATA)};
 
     DATA->column->remove(target);
 
@@ -995,6 +989,13 @@ SP<SScrollingTargetData> CScrollingAlgorithm::closestNode(const Vector2D& posGlo
 }
 
 SP<ITarget> CScrollingAlgorithm::getNextCandidate(SP<ITarget> old) {
+    if (m_lastRemoved.removed == old) {
+        const auto NEIGHBOR = m_lastRemoved.neighbor.lock();
+
+        if (NEIGHBOR && NEIGHBOR->target && validMapped(NEIGHBOR->target->window()))
+            return NEIGHBOR->target.lock();
+    }
+
     const auto CENTER = old->position().middle();
 
     const auto NODE = closestNode(CENTER);
@@ -1906,6 +1907,24 @@ SP<SScrollingTargetData> CScrollingAlgorithm::findBestNeighbor(SP<SScrollingTarg
     if (!pTargetCol->targetDatas.empty())
         return pTargetCol->targetDatas.front();
     return nullptr;
+}
+
+SP<SScrollingTargetData> CScrollingAlgorithm::neighborOf(SP<SScrollingTargetData> data) {
+    const auto COL = data->column.lock();
+
+    if (!COL)
+        return nullptr;
+
+    if (const auto PREV = COL->prev(data))
+        return PREV;
+
+    if (const auto NEXT = COL->next(data))
+        return NEXT;
+
+    if (const auto PREV_COL = m_scrollingData->prev(COL))
+        return findBestNeighbor(data, PREV_COL);
+
+    return findBestNeighbor(data, m_scrollingData->next(COL));
 }
 
 SP<SScrollingTargetData> CScrollingAlgorithm::dataFor(SP<ITarget> t, bool stepIntoGroups) const {
