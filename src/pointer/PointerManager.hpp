@@ -251,6 +251,7 @@ namespace Pointer {
 
         struct {
             CHyprSignalListener monitorAdded;
+            CHyprSignalListener monitorNew;
             CHyprSignalListener monitorLayoutChanged;
             CHyprSignalListener monitorPreRender;
         } m_hooks;
