@@ -150,17 +150,7 @@ static std::string dirToString(Math::eDirection dir) {
 }
 
 static PHLWORKSPACE findOrCreateWorkspace(const State::Workspace::STarget target, bool isEmpty) {
-    if (!target.valid())
-        return nullptr;
-
-    auto ws = State::Workspace::state()->find(target);
-    if (!ws) {
-        const auto PMONITOR = Desktop::focusState()->monitor();
-        if (PMONITOR)
-            ws = State::Workspace::state()->create(target, PMONITOR, isEmpty);
-    }
-
-    return ws;
+    return State::Workspace::state()->findOrCreate(target, Desktop::focusState()->monitor(), isEmpty);
 }
 
 static PHLWORKSPACE findOrCreateWorkspace(const std::string& args, bool isEmpty) {
@@ -175,13 +165,13 @@ static PHLWORKSPACE resolveWorkspaceForChange(const std::string& args) {
     if (!PMONITOR)
         return nullptr;
 
+    // check before creating anything, a created workspace would be thrown away
     const auto PCURRENTWORKSPACE = PMONITOR->m_activeWorkspace;
-
-    auto       ws = findOrCreateWorkspace(args, true);
-    if (!ws)
+    if (!PCURRENTWORKSPACE)
         return nullptr;
 
-    if (!PCURRENTWORKSPACE)
+    auto ws = findOrCreateWorkspace(args, true);
+    if (!ws)
         return nullptr;
 
     // back_and_forth: if switching to current workspace, go to previous
@@ -381,6 +371,42 @@ ActionResult Actions::fullscreenWindow(Fullscreen::eFullscreenMode internalMode,
     return {};
 }
 
+ActionResult Actions::fullscreenWindow(eTogglableAction action, Fullscreen::eFullscreenMode mode, bool layoutAware, std::optional<PHLWINDOW> w) {
+    if (action == TOGGLE_ACTION_TOGGLE)
+        return fullscreenWindow(mode, layoutAware, w);
+
+    auto window = xtract(w);
+    if (!window)
+        return actionError("hl.window.fullscreen: no target", eActionErrorLevel::WARNING, eActionErrorCode::NO_TARGET);
+
+    // already in the requested state
+    if (Fullscreen::controller()->isFullscreen(window, mode) == (action == TOGGLE_ACTION_ENABLE))
+        return {};
+
+    return fullscreenWindow(mode, layoutAware, window);
+}
+
+ActionResult Actions::fullscreenWindow(eTogglableAction action, Fullscreen::eFullscreenMode internalMode, Fullscreen::eFullscreenMode clientMode, bool layoutAware,
+                                       std::optional<PHLWINDOW> w) {
+    auto window = xtract(w);
+    if (!window)
+        return {};
+
+    const auto CURRENT    = Fullscreen::controller()->getFullscreenModes(window);
+    const bool AT_DESIRED = CURRENT.internal == internalMode && CURRENT.client == clientMode;
+
+    // the non-togglable variant resets to none when the window is already in the requested state
+    switch (action) {
+        case TOGGLE_ACTION_TOGGLE:
+            return fullscreenWindow(CURRENT.internal == internalMode ? Fullscreen::FSMODE_NONE : internalMode, CURRENT.client == clientMode ? Fullscreen::FSMODE_NONE : clientMode,
+                                    layoutAware, window);
+        case TOGGLE_ACTION_ENABLE: return AT_DESIRED ? ActionResult{} : fullscreenWindow(internalMode, clientMode, layoutAware, window);
+        case TOGGLE_ACTION_DISABLE: return AT_DESIRED ? fullscreenWindow(internalMode, clientMode, layoutAware, window) : ActionResult{};
+    }
+
+    return {};
+}
+
 ActionResult Actions::moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optional<PHLWINDOW> w) {
     auto window = xtract(w);
     if (!window)
@@ -440,8 +466,13 @@ ActionResult Actions::moveToWorkspace(PHLWORKSPACE ws, bool silent, std::optiona
 }
 
 ActionResult Actions::moveToWorkspace(const std::string& ws, bool silent, std::optional<PHLWINDOW> w) {
+    // nothing to move, don't create a workspace just to throw it away
+    const auto WINDOW = xtract(w);
+    if (!WINDOW)
+        return {};
+
     const auto WORKSPACE = findOrCreateWorkspace(ws, false);
-    const auto res       = Actions::moveToWorkspace(WORKSPACE, silent, w);
+    const auto res       = Actions::moveToWorkspace(WORKSPACE, silent, WINDOW);
     if (WORKSPACE)
         WORKSPACE->ready();
     return res;

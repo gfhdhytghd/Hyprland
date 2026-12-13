@@ -92,6 +92,14 @@ in
       _, out = machine.execute("cat /tmp/hyprpmgtestslog")
       print(f"hyprpm gtests log:\n{out}")
 
+      # Make sure the shipped example config parses
+      print("Verifying example config")
+      exit_status, _out = machine.execute("su - alice -c '${hyprland}/bin/Hyprland --verify-config -c ${hyprland}/share/hypr/hyprland.lua 2>&1 | tee /tmp/verifylog; exit ''${PIPESTATUS[0]}'")
+      machine.execute(f'echo {exit_status} > /tmp/exit_status_verify')
+
+      _, out = machine.execute("cat /tmp/verifylog")
+      print(f"Example config verify log:\n{out}")
+
       # Run hyprtester testing framework/suite
       print("Running hyprtester")
       exit_status, _out = machine.execute("su - alice -c 'hyprtester -b ${hyprland}/bin/Hyprland -c /etc/test.lua -p ${hyprland}/lib/hyprtestplugin.so 2>&1 | tee /tmp/testerlog; exit ''${PIPESTATUS[0]}'")
@@ -111,6 +119,20 @@ in
       machine.copy_from_machine("/tmp/exit_status_gtests")
       machine.copy_from_machine("/tmp/hyprpmgtestslog")
       machine.copy_from_machine("/tmp/exit_status_hyprpm_gtests")
+      machine.copy_from_machine("/tmp/verifylog")
+      machine.copy_from_machine("/tmp/exit_status_verify")
+
+      # Run the shipping smoke tests against the example config. After copying the main log, as this starts a second instance.
+      print("Running hyprtester (shipping)")
+      exit_status, _out = machine.execute("su - alice -c 'hyprtester -b ${hyprland}/bin/Hyprland -c ${hyprland}/share/hypr/test-shipping.lua -p ${hyprland}/lib/hyprtestplugin.so shipping 2>&1 | tee /tmp/shippinglog; exit ''${PIPESTATUS[0]}'")
+      print(f"Hyprtester (shipping) exited with {exit_status}")
+      machine.execute(f'echo {exit_status} > /tmp/exit_status_shipping')
+
+      _, out = machine.execute("cat /tmp/shippinglog")
+      print(f"Hyprtester (shipping) log:\n{out}")
+
+      machine.copy_from_machine("/tmp/shippinglog")
+      machine.copy_from_machine("/tmp/exit_status_shipping")
 
       # Finally - shutdown
       machine.shutdown()

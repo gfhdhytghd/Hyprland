@@ -42,23 +42,28 @@ static int monitorToString(lua_State* L) {
 static int monitorSetWorkspace(lua_State* L) {
     auto*      ref      = sc<PHLMONITORREF*>(luaL_checkudata(L, 1, MT));
     const auto selector = Internal::workspaceSelectorFromLuaSelectorOrObject(L, 2, "HLMonitor.set_workspace");
+    const auto MON      = ref->lock();
+    if (!MON) {
+        LOG(Log::DEBUG, "[lua] Tried to access an expired object");
+        return 0;
+    }
 
     if (!selector)
         return 0;
 
-    const auto TARGET = State::Workspace::resolver()->getWorkspaceTargetFromString(*selector, ref->lock());
+    const auto TARGET = State::Workspace::resolver()->getWorkspaceTargetFromString(*selector, MON);
     if (!TARGET.valid() || TARGET.type == Workspace::eWorkspaceType::SPECIAL)
         return 0;
 
-    auto ws = State::Workspace::state()->find(TARGET);
+    auto ws = State::Workspace::state()->findOrCreate(TARGET, MON);
     if (!ws)
-        ws = State::Workspace::state()->create(TARGET, ref->lock());
+        return 0;
 
-    State::Workspace::placementController()->moveWorkspaceToMonitor(ws, ref->lock(), true, false);
-    (*ref)->changeWorkspace(ws,
-                            (Desktop::focusState()->monitor() != *ref) ?
-                                sc<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS) :
-                                Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
+    State::Workspace::placementController()->moveWorkspaceToMonitor(ws, MON, true, false);
+    MON->changeWorkspace(ws,
+                         (Desktop::focusState()->monitor() != MON) ?
+                             sc<Monitor::eWorkspaceChangeProps>(Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE | Monitor::WORKSPACE_CHANGE_NO_FOCUS) :
+                             Monitor::WORKSPACE_CHANGE_NO_MOUSE_MOVE);
     ws->ready();
 
     return 0;
@@ -72,20 +77,26 @@ static int monitorSetSpecialWorkspace(lua_State* L) {
     else
         selector = Internal::workspaceSelectorFromLuaSelectorOrObject(L, 2, "HLMonitor.set_special_workspace");
 
-    if (!selector) {
-        (*ref)->setSpecialWorkspace(nullptr, Monitor::WORKSPACE_CHANGE_NO_FOCUS);
+    const auto MON = ref->lock();
+    if (!MON) {
+        LOG(Log::DEBUG, "[lua] Tried to access an expired object");
         return 0;
     }
 
-    const auto TARGET = State::Workspace::resolver()->getWorkspaceTargetFromString(*selector, ref->lock());
+    if (!selector) {
+        MON->setSpecialWorkspace(nullptr, Monitor::WORKSPACE_CHANGE_NO_FOCUS);
+        return 0;
+    }
+
+    const auto TARGET = State::Workspace::resolver()->getWorkspaceTargetFromString(*selector, MON);
     if (!TARGET.valid() || TARGET.type != Workspace::eWorkspaceType::SPECIAL)
         return 0;
 
-    auto ws = State::Workspace::state()->find(TARGET);
+    auto ws = State::Workspace::state()->findOrCreate(TARGET, MON);
     if (!ws)
-        ws = State::Workspace::state()->create(TARGET, ref->lock());
+        return 0;
 
-    (*ref)->setSpecialWorkspace(ws, Monitor::WORKSPACE_CHANGE_NO_FOCUS);
+    MON->setSpecialWorkspace(ws, Monitor::WORKSPACE_CHANGE_NO_FOCUS);
     ws->ready();
 
     return 0;

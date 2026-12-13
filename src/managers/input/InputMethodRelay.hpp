@@ -57,6 +57,7 @@ class CInputMethodRelay {
         CHyprSignalListener commitIME;
         CHyprSignalListener destroyIME;
         CHyprSignalListener newPopup;
+        CHyprSignalListener keyboardFocus;
     } m_listeners;
 
     friend class Render::IHyprRenderer;
