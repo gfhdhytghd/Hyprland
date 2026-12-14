@@ -10,10 +10,10 @@
 #include "../devices/IKeyboard.hpp"
 #include "../errorOverlay/Overlay.hpp"
 #include "../layout/LayoutManager.hpp"
-#include "../managers/SeatManager.hpp"
-#include "../managers/SessionLockManager.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
-#include "../managers/input/InputManager.hpp"
+#include "../seat/SeatManager.hpp"
+#include "../sessionLock/SessionLockManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
+#include "../input/InputManager.hpp"
 #include "../pointer/PointerManager.hpp"
 #include "../protocols/InputCapture.hpp"
 #include "../protocols/ShortcutsInhibit.hpp"
@@ -53,9 +53,9 @@ void CKeybindManager::STimedBatch::clear() {
 CKeybindManager::CKeybindManager() {
     m_scrollTimer.reset();
 
-    m_longPressTimer = makeShared<CEventLoopTimer>(
+    m_longPressTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
-        [this](SP<CEventLoopTimer>, void*) {
+        [this](SP<EventLoop::CEventLoopTimer>, void*) {
             if (m_longPress.empty())
                 return;
 
@@ -84,9 +84,9 @@ CKeybindManager::CKeybindManager() {
         },
         nullptr);
 
-    m_repeatTimer = makeShared<CEventLoopTimer>(
+    m_repeatTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
-        [this](SP<CEventLoopTimer> self, void*) {
+        [this](SP<EventLoop::CEventLoopTimer> self, void*) {
             if (m_repeat.empty() || m_repeatRate == 0)
                 return;
 
@@ -121,9 +121,9 @@ CKeybindManager::CKeybindManager() {
         },
         nullptr);
 
-    if (g_pEventLoopManager) {
-        g_pEventLoopManager->addTimer(m_longPressTimer);
-        g_pEventLoopManager->addTimer(m_repeatTimer);
+    if (EventLoop::mgr()) {
+        EventLoop::mgr()->addTimer(m_longPressTimer);
+        EventLoop::mgr()->addTimer(m_repeatTimer);
         m_timersRegistered = true;
     }
 }
@@ -132,13 +132,13 @@ CKeybindManager::~CKeybindManager() {
     if (m_xkbTranslationState)
         xkb_state_unref(m_xkbTranslationState);
 
-    if (!g_pEventLoopManager || !m_timersRegistered)
+    if (!EventLoop::mgr() || !m_timersRegistered)
         return;
 
     if (m_longPressTimer)
-        g_pEventLoopManager->removeTimer(m_longPressTimer);
+        EventLoop::mgr()->removeTimer(m_longPressTimer);
     if (m_repeatTimer)
-        g_pEventLoopManager->removeTimer(m_repeatTimer);
+        EventLoop::mgr()->removeTimer(m_repeatTimer);
 }
 
 PBind CKeybindManager::addBind(CBind&& bind) {
@@ -187,7 +187,7 @@ static std::optional<Input::eKeyboardModifiers> modifierFromXkb(xkb_keysym_t sym
 }
 
 bool CKeybindManager::onKeyEvent(std::any event, SP<IKeyboard> keyboard) {
-    if (!g_pCompositor->m_sessionActive) {
+    if (!Core::compositor()->m_sessionActive) {
         invokeReleaseCallbacks(m_inputState.takeAllReleaseCallbacks());
         m_inputState.clear();
         cancelTimedBinds();
@@ -214,13 +214,13 @@ bool CKeybindManager::onKeyEvent(std::any event, SP<IKeyboard> keyboard) {
     if (!PROTO::inputCapture->isCaptured() && handleInternalKeybinds(INTERNAL))
         return false;
 
-    const auto MODIFIERS = g_pInputManager->getModsFromAllKBs();
+    const auto MODIFIERS = Input::mgr()->getModsFromAllKBs();
 
     Config::Actions::state()->m_timeLastMs    = KEY_EVENT.timeMs;
     Config::Actions::state()->m_lastCode      = KEYCODE;
     Config::Actions::state()->m_lastMouseCode = 0;
 
-    const bool DRAG_WAS_ACTIVE = g_layoutManager->endDragTarget();
+    const bool DRAG_WAS_ACTIVE = Layout::mgr()->endDragTarget();
     cancelTimedBinds();
 
     const auto KEY_AS_MOD = modifierFromXkb(KEYSYM);
@@ -332,7 +332,7 @@ bool CKeybindManager::onAxisEvent(const IPointer::SAxisEvent& event, SP<IPointer
         {
             .heldKeys     = m_inputState.heldKeys(),
             .trigger      = KEY,
-            .modifiersNow = sc<ModifierMask>(g_pInputManager->getModsFromAllKBs()),
+            .modifiersNow = sc<ModifierMask>(Input::mgr()->getModsFromAllKBs()),
             .pressed      = true,
             .device       = pointer,
             .submap       = std::string{currentSubmap()},
@@ -346,14 +346,14 @@ bool CKeybindManager::onAxisEvent(const IPointer::SAxisEvent& event, SP<IPointer
 }
 
 bool CKeybindManager::onMouseEvent(const IPointer::SButtonEvent& event, SP<IPointer> pointer, bool captured) {
-    const auto MODIFIERS = g_pInputManager->getModsFromAllKBs();
+    const auto MODIFIERS = Input::mgr()->getModsFromAllKBs();
     const auto KEY       = SResolvedKey{.event = "mouse:" + std::to_string(event.button)};
 
     Config::Actions::state()->m_lastMouseCode = event.button;
     Config::Actions::state()->m_lastCode      = 0;
     Config::Actions::state()->m_timeLastMs    = event.timeMs;
 
-    const bool DRAG_WAS_ACTIVE = captured ? false : g_layoutManager->endDragTarget();
+    const bool DRAG_WAS_ACTIVE = captured ? false : Layout::mgr()->endDragTarget();
     cancelTimedBinds();
 
     if (event.state == WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -426,7 +426,7 @@ void CKeybindManager::onSwitchEvent(const std::string& switchName) {
         {
             .heldKeys     = m_inputState.heldKeys(),
             .trigger      = KEY,
-            .modifiersNow = g_pInputManager->getModsFromAllKBs(),
+            .modifiersNow = Input::mgr()->getModsFromAllKBs(),
             .pressed      = true,
             .submap       = std::string{currentSubmap()},
         },
@@ -440,7 +440,7 @@ void CKeybindManager::onSwitchOnEvent(const std::string& switchName) {
         {
             .heldKeys     = m_inputState.heldKeys(),
             .trigger      = KEY,
-            .modifiersNow = g_pInputManager->getModsFromAllKBs(),
+            .modifiersNow = Input::mgr()->getModsFromAllKBs(),
             .pressed      = true,
             .submap       = std::string{currentSubmap()},
         },
@@ -454,7 +454,7 @@ void CKeybindManager::onSwitchOffEvent(const std::string& switchName) {
         {
             .heldKeys     = m_inputState.heldKeys(),
             .trigger      = KEY,
-            .modifiersNow = g_pInputManager->getModsFromAllKBs(),
+            .modifiersNow = Input::mgr()->getModsFromAllKBs(),
             .pressed      = true,
             .submap       = std::string{currentSubmap()},
         },
@@ -514,9 +514,9 @@ SBindResult CKeybindManager::processEvent(const SBindEventContext& context, cons
 
         if (MATCH == BIND_MATCH_FULL && !context.pressed && pressedInput) {
             const bool THRESHOLD_REACHED = pressedInput->positionAtPress.distanceSq(Pointer::mgr()->untransformedPosition()) > std::pow(*PDRAGTHRESHOLD, 2);
-            if (bind->hasFlag(BIND_FLAG_CLICK) && (g_layoutManager->dragController()->dragThresholdReached() || THRESHOLD_REACHED))
+            if (bind->hasFlag(BIND_FLAG_CLICK) && (Layout::mgr()->dragController()->dragThresholdReached() || THRESHOLD_REACHED))
                 continue;
-            if (bind->hasFlag(BIND_FLAG_DRAG) && !g_layoutManager->dragController()->dragThresholdReached() && !THRESHOLD_REACHED)
+            if (bind->hasFlag(BIND_FLAG_DRAG) && !Layout::mgr()->dragController()->dragThresholdReached() && !THRESHOLD_REACHED)
                 continue;
         }
 
@@ -596,8 +596,8 @@ SBindResult CKeybindManager::processEvent(const SBindEventContext& context, cons
     if (!repeatHits.empty())
         scheduleRepeat(repeatHits, context, keyboard, pressedInput != nullptr);
 
-    if (!PROTO::inputCapture->isCaptured() && !g_layoutManager->dragController()->target())
-        g_layoutManager->dragController()->resetDragThresholdReached();
+    if (!PROTO::inputCapture->isCaptured() && !Layout::mgr()->dragController()->target())
+        Layout::mgr()->dragController()->resetDragThresholdReached();
     aggregate.passEvent = !claimed;
     if (!claimed && INHIBITED) {
         aggregate.success = false;
@@ -680,7 +680,7 @@ void CKeybindManager::invokeDeferredBinds(const SResolvedKey& key, const SP<IHID
             continue;
 
         if (bind->hasFlag(BIND_FLAG_LONG_PRESS)) {
-            const auto ACTIVE_KEYBOARD = keyboard ? keyboard : g_pSeatManager->m_keyboard.lock();
+            const auto ACTIVE_KEYBOARD = keyboard ? keyboard : Seat::mgr()->m_keyboard.lock();
             const auto ELAPSED         = Config::Actions::state()->m_timeLastMs - PRESSED_AT;
             if (!ACTIVE_KEYBOARD || ELAPSED < sc<uint32_t>(std::max(ACTIVE_KEYBOARD->m_repeatDelay, 0)))
                 continue;
@@ -737,14 +737,14 @@ void CKeybindManager::cancelTimedBinds() {
     ++m_repeatGeneration;
     m_longPress.clear();
     m_repeat.clear();
-    if (m_longPressTimer && g_pEventLoopManager)
+    if (m_longPressTimer && EventLoop::mgr())
         m_longPressTimer->updateTimeout(std::nullopt);
-    if (m_repeatTimer && g_pEventLoopManager)
+    if (m_repeatTimer && EventLoop::mgr())
         m_repeatTimer->updateTimeout(std::nullopt);
 }
 
 void CKeybindManager::scheduleLongPress(const std::vector<PBind>& binds, const SBindEventContext& context, const SP<IKeyboard>& keyboard, bool requiresHeldInput) {
-    const auto ACTIVE_KEYBOARD = keyboard ? keyboard : g_pSeatManager->m_keyboard.lock();
+    const auto ACTIVE_KEYBOARD = keyboard ? keyboard : Seat::mgr()->m_keyboard.lock();
     if (!m_timersRegistered || !ACTIVE_KEYBOARD || !context.trigger)
         return;
 
@@ -760,7 +760,7 @@ void CKeybindManager::scheduleLongPress(const std::vector<PBind>& binds, const S
 }
 
 void CKeybindManager::scheduleRepeat(const std::vector<PBind>& binds, const SBindEventContext& context, const SP<IKeyboard>& keyboard, bool requiresHeldInput) {
-    const auto ACTIVE_KEYBOARD = keyboard ? keyboard : g_pSeatManager->m_keyboard.lock();
+    const auto ACTIVE_KEYBOARD = keyboard ? keyboard : Seat::mgr()->m_keyboard.lock();
     if (!m_timersRegistered || !ACTIVE_KEYBOARD || !context.trigger || ACTIVE_KEYBOARD->m_repeatRate <= 0)
         return;
 
@@ -779,10 +779,10 @@ void CKeybindManager::scheduleRepeat(const std::vector<PBind>& binds, const SBin
 
 void CKeybindManager::shadowBinds(const std::optional<SResolvedKey>& excluded, const SP<IHID>& excludedDevice) {
     m_shadowed.clear();
-    if (!g_pInputManager)
+    if (!Input::mgr())
         return;
 
-    const auto MODIFIERS = sc<ModifierMask>(g_pInputManager->getModsFromAllKBs());
+    const auto MODIFIERS = sc<ModifierMask>(Input::mgr()->getModsFromAllKBs());
 
     for (const auto& bind : m_registry.binds()) {
         if (!bind->enabled() || bind->hasFlag(BIND_FLAG_TRANSPARENT))
@@ -898,12 +898,12 @@ bool CKeybindManager::handleVT(xkb_keysym_t keysym) {
 
     const auto VTNR = keysym - XKB_KEY_XF86Switch_VT_1 + 1;
 
-    const auto CUR = g_pCompositor->getVTNr();
+    const auto CUR = Core::compositor()->getVTNr();
     if (CUR && *CUR == VTNR)
         return true;
 
-    if (g_pCompositor->m_aqBackend->hasSession())
-        g_pCompositor->m_aqBackend->session->switchVT(VTNR);
+    if (Core::compositor()->m_aqBackend->hasSession())
+        Core::compositor()->m_aqBackend->session->switchVT(VTNR);
     return true;
 }
 
@@ -911,13 +911,13 @@ bool CKeybindManager::handleInternalKeybinds(xkb_keysym_t keysym) {
     if (handleVT(keysym))
         return true;
 
-    if (g_pInputManager->getClickMode() != CLICKMODE_KILL)
+    if (Input::mgr()->getClickMode() != CLICKMODE_KILL)
         return false;
 
     if (keysym != XKB_KEY_Escape)
         return false;
 
-    g_pInputManager->setClickMode(CLICKMODE_DEFAULT);
+    Input::mgr()->setClickMode(CLICKMODE_DEFAULT);
     return true;
 }
 
@@ -928,7 +928,7 @@ bool CKeybindManager::canInvokeNow(const PBind& bind) const {
         return false;
     if (PROTO::inputCapture->isCaptured() && !bind->hasFlag(BIND_FLAG_ALLOW_INPUT_CAPTURE))
         return false;
-    if (g_pSessionLockManager->isSessionLocked() && !bind->hasFlag(BIND_FLAG_LOCKED))
+    if (SessionLock::mgr()->isSessionLocked() && !bind->hasFlag(BIND_FLAG_LOCKED))
         return false;
     return *PDISABLEINHIBIT || !PROTO::shortcutsInhibit->isInhibited() || bind->hasFlag(BIND_FLAG_DONT_INHIBIT);
 }

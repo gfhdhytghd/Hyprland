@@ -1,5 +1,5 @@
 #include "MonitorResources.hpp"
-#include "../managers/screenshare/ScreenshareManager.hpp"
+#include "../screenshare/ScreenshareManager.hpp"
 #include "../helpers/cm/ColorManagement.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
@@ -14,22 +14,22 @@ using namespace NColorManagement;
 
 static void prepareWorkBufferRelease() {
     // Timer expiry also runs when no frame has made the rendering context current.
-    if (Render::GL::g_pHyprOpenGL)
-        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    if (Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
 }
 
 CMonitorResources::CMonitorResources(WP<CMonitor> monitor, DRMFormat format, Vector2D size, NColorManagement::PImageDescription imageDescription) :
-    m_stencilTex(g_pHyprRenderer->createStencilTexture(size.x, size.y)), m_blurFB(g_pHyprRenderer->createFB(std::format("Monitor {} blur FB", monitor->m_name))),
+    m_stencilTex(Render::renderer()->createStencilTexture(size.x, size.y)), m_blurFB(Render::renderer()->createFB(std::format("Monitor {} blur FB", monitor->m_name))),
     m_monitor(monitor), m_drmFormat(format), m_size(size), m_imageDescription(imageDescription),
     m_workBuffers(
         [this] {
-            auto buffer = g_pHyprRenderer->createFB(std::format("Monitor {} workbuffer", m_monitor->m_name));
+            auto buffer = Render::renderer()->createFB(std::format("Monitor {} workbuffer", m_monitor->m_name));
             if (buffer)
                 buffer->addStencil(m_stencilTex);
             return buffer;
         },
         prepareWorkBufferRelease, std::numeric_limits<uint64_t>::max()),
-    m_sizedWorkBuffers([this] { return g_pHyprRenderer->createFB(std::format("Monitor {} sized workbuffer", m_monitor->m_name)); }, prepareWorkBufferRelease) {
+    m_sizedWorkBuffers([this] { return Render::renderer()->createFB(std::format("Monitor {} sized workbuffer", m_monitor->m_name)); }, prepareWorkBufferRelease) {
     initFB(m_blurFB);
     monitor->m_blurFBDirty = true;
     m_sceneResources       = makeShared<Render::CSceneResources>(monitor);
@@ -60,7 +60,7 @@ void CMonitorResources::setImageDescription(NColorManagement::PImageDescription 
         m_mirrorTex->m_imageDescription = getMirrorTexImageDescription();
     // retagging leaves the old encoding in the cached blur and in undamaged work buffer regions (e.g. render:fp16_sdr_tf toggled at runtime)
     m_monitor->m_blurFBDirty = true;
-    g_pHyprRenderer->damageMonitor(m_monitor.lock());
+    Render::renderer()->damageMonitor(m_monitor.lock());
     invalidateMirrorFB();
 }
 
@@ -159,7 +159,7 @@ SP<Render::IFramebuffer>& CMonitorResources::copyFramebuffer(eCopySource source)
 SP<Render::IFramebuffer> CMonitorResources::mirrorFB(eCopySource source) {
     auto& framebuffer = copyFramebuffer(source);
     if (!framebuffer)
-        framebuffer = g_pHyprRenderer->createFB(std::format("Monitor {} mirror FB", m_monitor->m_name));
+        framebuffer = Render::renderer()->createFB(std::format("Monitor {} mirror FB", m_monitor->m_name));
 
     if (!framebuffer)
         return nullptr;
@@ -200,13 +200,13 @@ Vector2D CMonitorResources::mirrorFBDamageSize() const {
 void CMonitorResources::enableMirror() {
     if (m_mirrorTex)
         return;
-    m_mirrorTex = g_pHyprRenderer->createTexture();
+    m_mirrorTex = Render::renderer()->createTexture();
     m_mirrorTex->allocate({m_size.x, m_size.y}, m_monitor->m_activeMonitorRule.m_enable10bit ? DRM_FORMAT_XRGB2101010 : DRM_FORMAT_XRGB8888);
     m_mirrorTex->m_imageDescription = getMirrorTexImageDescription();
     m_monitor->m_blurFBDirty        = true;
     invalidateMirrorFB();
     // The capture FB switches to this texture's encoding and needs a full copy.
-    g_pHyprRenderer->damageMonitor(m_monitor.lock());
+    Render::renderer()->damageMonitor(m_monitor.lock());
 }
 
 void CMonitorResources::disableMirror() {
@@ -215,7 +215,7 @@ void CMonitorResources::disableMirror() {
     m_monitor->m_blurFBDirty = true;
     m_mirrorTex.reset();
     invalidateMirrorFB();
-    g_pHyprRenderer->damageMonitor(m_monitor.lock());
+    Render::renderer()->damageMonitor(m_monitor.lock());
 }
 
 void CMonitorResources::refreshBlurFB() {

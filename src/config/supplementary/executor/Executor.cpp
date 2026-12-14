@@ -2,11 +2,11 @@
 
 #include "../../../event/EventBus.hpp"
 #include "../../../Compositor.hpp"
-#include "../../../managers/input/InputManager.hpp"
+#include "../../../input/InputManager.hpp"
 #include "../../../desktop/rule/windowRule/WindowRule.hpp"
 #include "../../../desktop/rule/Engine.hpp"
 #include "../../../desktop/state/FocusState.hpp"
-#include "../../../managers/TokenManager.hpp"
+#include "../../../token/TokenManager.hpp"
 #include "../../../output/Monitor.hpp"
 
 #include <hyprutils/string/String.hpp>
@@ -28,7 +28,7 @@ CExecutor::CExecutor() {
         m_isLaunchingExecOnce = true;
 
         // update dbus env
-        if (g_pCompositor->shouldManageSdEnv())
+        if (Core::compositor()->shouldManageSdEnv())
             spawnRaw(
 #ifdef USES_SYSTEMD
                 "systemctl --user import-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP "
@@ -48,14 +48,14 @@ CExecutor::CExecutor() {
         m_isLaunchingExecOnce = false;
 
         // set input, fixes some certain issues
-        g_pInputManager->setKeyboardLayout();
-        g_pInputManager->setPointerConfigs();
-        g_pInputManager->setTouchDeviceConfigs();
-        g_pInputManager->setTabletConfigs();
+        Input::mgr()->setKeyboardLayout();
+        Input::mgr()->setPointerConfigs();
+        Input::mgr()->setTouchDeviceConfigs();
+        Input::mgr()->setTabletConfigs();
 
         // check for user's possible errors with their setup and notify them if needed
         // this is additionally guarded because exiting safe mode will re-run this.
-        g_pCompositor->performUserChecks();
+        Core::compositor()->performUserChecks();
 
         m_listeners.shutdown = Event::bus()->m_events.exit.listen([this] {
             for (auto const& c : m_execShutdown)
@@ -130,7 +130,7 @@ std::optional<uint64_t> CExecutor::spawnWithRules(std::string args, PHLWORKSPACE
     if (!legacyRule && !rule)
         return spawnRawProc(args, pInitialWorkspace);
 
-    const auto TOKEN = g_pTokenManager->registerNewToken(nullptr, std::chrono::seconds(1));
+    const auto TOKEN = Token::mgr()->registerNewToken(nullptr, std::chrono::seconds(1));
     const auto PROC  = spawnRawProc(args, pInitialWorkspace, TOKEN);
 
     if (!PROC || !*PROC)
@@ -166,7 +166,7 @@ std::vector<std::pair<std::string, std::string>> CExecutor::getHyprlandLaunchEnv
 
     const auto TIMEOUT = (*PINITIALWSTRACKING == 2) ? std::chrono::seconds(std::chrono::months(1337)) : std::chrono::seconds(*PINITIALWSTRACKINGTIMEOUT);
     result.emplace_back("HL_INITIAL_WORKSPACE_TOKEN",
-                        g_pTokenManager->registerNewToken(
+                        Token::mgr()->registerNewToken(
                             Desktop::View::SInitialWorkspaceToken{{}, pInitialWorkspace->id(), pInitialWorkspace->addressableName(), pInitialWorkspace->type()}, TIMEOUT));
 
     return result;
@@ -184,7 +184,7 @@ std::optional<uint64_t> CExecutor::spawnRawProc(const std::string& args, PHLWORK
     }
     if (child == 0) {
         // run in child
-        g_pCompositor->restoreNofile();
+        Core::compositor()->restoreNofile();
 
         sigset_t set;
         sigemptyset(&set);
@@ -193,7 +193,7 @@ std::optional<uint64_t> CExecutor::spawnRawProc(const std::string& args, PHLWORK
         for (auto const& e : HLENV) {
             setenv(e.first.c_str(), e.second.c_str(), 1);
         }
-        setenv("WAYLAND_DISPLAY", g_pCompositor->m_wlDisplaySocket.c_str(), 1);
+        setenv("WAYLAND_DISPLAY", Core::compositor()->m_wlDisplaySocket.c_str(), 1);
         if (!execRuleToken.empty())
             setenv(Desktop::Rule::EXEC_RULE_ENV_NAME, execRuleToken.c_str(), true);
 

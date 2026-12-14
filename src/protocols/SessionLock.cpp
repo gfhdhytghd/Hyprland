@@ -1,5 +1,5 @@
 #include "SessionLock.hpp"
-#include "../managers/SeatManager.hpp"
+#include "../seat/SeatManager.hpp"
 #include "FractionalScale.hpp"
 #include "LockNotify.hpp"
 #include "core/Compositor.hpp"
@@ -91,7 +91,7 @@ void CSessionLockSurface::sendConfigure() {
         return;
     }
 
-    const auto SERIAL = g_pSeatManager->nextSerial(g_pSeatManager->seatResourceForClient(m_resource->client()));
+    const auto SERIAL = Seat::mgr()->nextSerial(Seat::mgr()->seatResourceForClient(m_resource->client()));
     m_resource->sendConfigure(SERIAL, m_monitor->m_size.x, m_monitor->m_size.y);
 }
 
@@ -141,7 +141,7 @@ CSessionLock::CSessionLock(SP<CExtSessionLockV1> resource_) : m_resource(resourc
 
         // if lock tools have hidden it and doesn't restore it, we won't receive a new cursor until the cursorshape protocol gives us one.
         // so set it to left_ptr so the "desktop/wallpaper" doesn't end up missing a cursor until hover over a window sending us a shape.
-        g_pHyprRenderer->setCursorFromName("left_ptr");
+        Render::renderer()->setCursorFromName("left_ptr");
 
         m_inert = true;
         PROTO::sessionLock->destroyResource(this);

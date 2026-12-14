@@ -5,7 +5,7 @@
 #include "../output/Monitor.hpp"
 #include "core/Output.hpp"
 #include "../event/EventBus.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../helpers/cm/ColorManagement.hpp"
 #include <cstdint>
 #include "../helpers/MiscFunctions.hpp"
@@ -940,7 +940,7 @@ void CColorManagementProtocol::schedulePreferredCheck() {
         return;
 
     m_preferredCheckScheduled = true;
-    g_pEventLoopManager->doLater([] {
+    EventLoop::mgr()->doLater([] {
         if (!PROTO::colorManagement)
             return;
 

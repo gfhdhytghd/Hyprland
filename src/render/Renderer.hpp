@@ -43,10 +43,16 @@
 struct SMonitorRule;
 class CInputPopup;
 class IHLBuffer;
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 class CToplevelExportProtocolManager;
-class CInputManager;
-struct SSessionLockSurface;
+namespace Input {
+    class CInputManager;
+}
+namespace SessionLock {
+    struct SSessionLockSurface;
+}
 struct SBackdropScope;
 namespace Screenshare {
     class CScreenshareFrame;
@@ -302,7 +308,7 @@ namespace Render {
         void renderWindow(CRenderContext& ctx, PHLWINDOW, PHLMONITOR, const SWindowRenderPresentation&, const Time::steady_tp&, bool, eRenderPassMode, bool ignorePosition = false,
                           bool standalone = false);
         void renderLayer(CRenderContext& ctx, PHLLS, PHLMONITOR, const Time::steady_tp&, bool popups = false, bool lockscreen = false, bool workspaceScene = false);
-        void renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLockSurface>, PHLMONITOR, const Time::steady_tp&);
+        void renderSessionLockSurface(CRenderContext& ctx, WP<SessionLock::SSessionLockSurface>, PHLMONITOR, const Time::steady_tp&);
         void renderDragIcon(CRenderContext& ctx, PHLMONITOR, const Time::steady_tp&);
         void renderIMEPopup(CRenderContext& ctx, CInputPopup*, PHLMONITOR, const Time::steady_tp&);
         void renderSessionLockPrimer(CRenderContext& ctx, PHLMONITOR pMonitor);
@@ -333,13 +339,13 @@ namespace Render {
 
         std::vector<SP<IRenderbuffer>> m_renderbuffers;
         std::vector<PHLWINDOWREF>      m_renderUnfocused;
-        SP<CEventLoopTimer>            m_renderUnfocusedTimer;
+        SP<EventLoop::CEventLoopTimer> m_renderUnfocusedTimer;
 
         friend class CRenderPass;
         friend class Render::GL::CHyprOpenGLImpl;
         friend class CToplevelExportFrame;
         friend class Screenshare::CScreenshareFrame;
-        friend class CInputManager;
+        friend class Input::CInputManager;
         friend class Pointer::CPointerManager;
         friend class Monitor::CMonitor;
         friend class CMonitorFrameScheduler;
@@ -364,4 +370,6 @@ namespace Render {
 
 }
 
-inline UP<Render::IHyprRenderer> g_pHyprRenderer;
+namespace Render {
+    UP<IHyprRenderer>& renderer();
+}

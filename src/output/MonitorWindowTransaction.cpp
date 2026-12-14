@@ -6,9 +6,9 @@
 #include "../desktop/state/WindowState.hpp"
 #include "../desktop/state/WindowFadeout.hpp"
 #include "../animation/WorkspaceAnimationController.hpp"
-#include "../managers/fullscreen/FullscreenController.hpp"
-#include "../managers/fullscreen/FullscreenPresentation.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../fullscreen/FullscreenController.hpp"
+#include "../fullscreen/FullscreenPresentation.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../protocols/core/Compositor.hpp"
 #include "../render/Renderer.hpp"
 #include "../workspace/HLWorkspace.hpp"
@@ -35,8 +35,8 @@ static void releaseFullscreen(std::vector<SP<Fullscreen::SFullscreenPresentation
 
         WORKSPACE->m_fullscreenPresentation.reset();
         Animation::Workspace::applyFullscreenFade(WORKSPACE);
-        if (g_pHyprRenderer && WORKSPACE->m_monitor)
-            g_pHyprRenderer->damageMonitor(WORKSPACE->m_monitor.lock());
+        if (Render::renderer() && WORKSPACE->m_monitor)
+            Render::renderer()->damageMonitor(WORKSPACE->m_monitor.lock());
     }
 }
 
@@ -50,14 +50,14 @@ static void releaseClosingWindows(WP<CMonitorWindowTransaction> transaction, std
 }
 
 CMonitorWindowTransaction::CMonitorWindowTransaction(PHLMONITOR monitor) : m_monitor(monitor) {
-    m_timeout = makeShared<CEventLoopTimer>(
+    m_timeout = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
-        [this](SP<CEventLoopTimer>, void*) {
+        [this](SP<EventLoop::CEventLoopTimer>, void*) {
             m_timedOut = true;
             requestApply();
         },
         nullptr);
-    g_pEventLoopManager->addTimer(m_timeout);
+    EventLoop::mgr()->addTimer(m_timeout);
 }
 
 CMonitorWindowTransaction::~CMonitorWindowTransaction() {
@@ -225,7 +225,7 @@ bool CMonitorWindowTransaction::ready() const {
         return true;
 
     // Do not make transactions when we are dragging, this is terrible UX.
-    if (g_layoutManager && g_layoutManager->dragController()->target())
+    if (Layout::mgr() && Layout::mgr()->dragController()->target())
         return true;
 
     bool hasResize = false;

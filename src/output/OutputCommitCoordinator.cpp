@@ -2,8 +2,8 @@
 
 #include "Monitor.hpp"
 #include "../config/ConfigValue.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
-#include "../managers/screenshare/ScreenshareManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
+#include "../screenshare/ScreenshareManager.hpp"
 #include "../protocols/PresentationTime.hpp"
 #include "../render/Renderer.hpp"
 #include "../desktop/view/window/Window.hpp"
@@ -182,7 +182,7 @@ void COutputCommitCoordinator::submitted(SFrame& frame, bool async) {
         if (!frame.copyFBPrepared)
             m_monitor->resources()->markMirrorFBStale(frame.renderedDamage);
         if (!m_monitor->m_mirrors.empty())
-            g_pHyprRenderer->damageMirrorsWith(m_monitor->m_self.lock(), frame.renderedDamage);
+            Render::renderer()->damageMirrorsWith(m_monitor->m_self.lock(), frame.renderedDamage);
     } else if (!frame.copyFBPrepared)
         m_monitor->resources()->markMirrorFBStale();
 
@@ -249,7 +249,7 @@ void COutputCommitCoordinator::failed(SFrame&& frame, bool rollbackSwapchain) {
 }
 
 void COutputCommitCoordinator::scheduleRecovery() {
-    g_pEventLoopManager->doLater([monitor = m_monitor->m_self] {
+    EventLoop::mgr()->doLater([monitor = m_monitor->m_self] {
         if (monitor)
             monitor->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_RENDER_MONITOR);
     });

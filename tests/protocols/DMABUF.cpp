@@ -8,7 +8,7 @@
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <config/supplementary/propRefresher/PropRefresher.hpp>
 #include <event/EventBus.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <output/MonitorResources.hpp>
 #include <render/Renderer.hpp>
 #include <render/SceneResources.hpp>
@@ -415,13 +415,13 @@ class CDMABUFBufferTest : public CDMABUFParamsTest {
     }
 
   private:
-    bool                       m_installedGlobals = false;
-    UP<CCompositor>            m_previousCompositor;
-    UP<CEventLoopManager>      m_previousEventLoop;
-    UP<Render::IHyprRenderer>  m_previousRenderer;
-    UP<Event::CEventBus>       m_previousEventBus;
-    UP<CLinuxDMABufV1Protocol> m_previousLinuxDma;
-    UP<CMesaDRMProtocol>       m_previousMesa;
+    bool                             m_installedGlobals = false;
+    UP<Core::CCompositor>            m_previousCompositor;
+    UP<EventLoop::CEventLoopManager> m_previousEventLoop;
+    UP<Render::IHyprRenderer>        m_previousRenderer;
+    UP<Event::CEventBus>             m_previousEventBus;
+    UP<CLinuxDMABufV1Protocol>       m_previousLinuxDma;
+    UP<CMesaDRMProtocol>             m_previousMesa;
 };
 
 void CDMABUFBufferTest::SetUp() {
@@ -439,9 +439,9 @@ void CDMABUFBufferTest::SetUp() {
 }
 
 void CDMABUFBufferTest::setUpRenderer() {
-    m_previousCompositor = std::move(g_pCompositor);
-    m_previousEventLoop  = std::move(g_pEventLoopManager);
-    m_previousRenderer   = std::move(g_pHyprRenderer);
+    m_previousCompositor = std::move(Core::compositor());
+    m_previousEventLoop  = std::move(EventLoop::mgr());
+    m_previousRenderer   = std::move(Render::renderer());
     m_previousEventBus   = std::move(Event::bus());
     m_previousLinuxDma   = std::move(PROTO::linuxDma);
     m_previousMesa       = std::move(PROTO::mesaDRM);
@@ -449,18 +449,18 @@ void CDMABUFBufferTest::setUpRenderer() {
 
     Event::bus() = makeUnique<Event::CEventBus>();
     // Config-only construction avoids compositor startup and all session setup.
-    g_pCompositor                     = makeUnique<CCompositor>(true);
-    g_pCompositor->m_wlDisplay        = m_display.get();
-    g_pCompositor->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
-    g_pCompositor->m_drm.fd           = -1;
-    g_pCompositor->m_drmRenderNode.fd = -1;
+    Core::compositor()                     = makeUnique<Core::CCompositor>(true);
+    Core::compositor()->m_wlDisplay        = m_display.get();
+    Core::compositor()->m_wlEventLoop      = wl_display_get_event_loop(m_display.get());
+    Core::compositor()->m_drm.fd           = -1;
+    Core::compositor()->m_drmRenderNode.fd = -1;
     Aquamarine::SBackendImplementationOptions backend;
-    backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
-    g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
-    ASSERT_TRUE(g_pCompositor->m_aqBackend);
-    g_pEventLoopManager = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
-    g_pHyprRenderer     = makeRenderer();
-    wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+    backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
+    Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
+    ASSERT_TRUE(Core::compositor()->m_aqBackend);
+    EventLoop::mgr()   = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+    Render::renderer() = makeRenderer();
+    wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 }
 
 void CDMABUFBufferTest::TearDown() {
@@ -468,16 +468,16 @@ void CDMABUFBufferTest::TearDown() {
     if (!m_installedGlobals)
         return;
 
-    PROTO::linuxDma     = std::move(m_previousLinuxDma);
-    PROTO::mesaDRM      = std::move(m_previousMesa);
-    g_pHyprRenderer     = std::move(m_previousRenderer);
-    g_pEventLoopManager = std::move(m_previousEventLoop);
-    g_pCompositor       = std::move(m_previousCompositor);
-    Event::bus()        = std::move(m_previousEventBus);
+    PROTO::linuxDma    = std::move(m_previousLinuxDma);
+    PROTO::mesaDRM     = std::move(m_previousMesa);
+    Render::renderer() = std::move(m_previousRenderer);
+    EventLoop::mgr()   = std::move(m_previousEventLoop);
+    Core::compositor() = std::move(m_previousCompositor);
+    Event::bus()       = std::move(m_previousEventBus);
 }
 
 CDMABUFTestRenderer& CDMABUFBufferTest::renderer() {
-    return sc<CDMABUFTestRenderer&>(*g_pHyprRenderer);
+    return sc<CDMABUFTestRenderer&>(*Render::renderer());
 }
 
 // Monitor copy color conversion uses the renderer without a Wayland client or a DMA-BUF resource.
@@ -643,7 +643,7 @@ class CLifecycleAllocator : public Aquamarine::IAllocator {
         return m_buffers.emplace_back(makeShared<CLifecycleBuffer>());
     }
     SP<Aquamarine::CBackend> getBackend() override {
-        return g_pCompositor->m_aqBackend;
+        return Core::compositor()->m_aqBackend;
     }
     int drmFD() override {
         return -1;
@@ -794,7 +794,7 @@ class CRenderLifecycleTest : public CDMABUFBufferTest {
         return makeUnique<CLifecycleRenderer>();
     }
     CLifecycleRenderer& renderer() {
-        return sc<CLifecycleRenderer&>(*g_pHyprRenderer);
+        return sc<CLifecycleRenderer&>(*Render::renderer());
     }
     void expectClean() {
         auto& ctx = renderer().context();
@@ -1498,10 +1498,10 @@ TEST_F(CRenderLifecycleTest, IsolatedAnimatedBlurNeverDamagesMonitorEvenInNormal
 
 TEST_F(CRenderLifecycleTest, MonitorHookRejectsReentryAndUnwindsWhileAllowingOffscreenCapture) {
     struct SStopRender {};
-    auto& r                        = renderer();
-    g_pCompositor->m_sessionActive = true;
-    m_monitor->m_scheduledRecalc   = true;
-    m_monitor->m_pendingFrame      = true;
+    auto& r                             = renderer();
+    Core::compositor()->m_sessionActive = true;
+    m_monitor->m_scheduledRecalc        = true;
+    m_monitor->m_pendingFrame           = true;
     m_monitor->m_damage.setSize(m_monitor->m_pixelSize);
     m_monitor->m_damage.damage(CBox{1, 2, 3, 4});
     const auto damage = m_monitor->m_damage.getBufferDamage(1);

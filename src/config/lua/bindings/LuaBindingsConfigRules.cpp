@@ -30,19 +30,19 @@
 #include "../../../keybinds/Resolver.hpp"
 #include "../../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "../../../animation/AnimationManager.hpp"
-#include "../../../managers/input/InputManager.hpp"
-#include "../../../managers/input/trackpad/TrackpadGestures.hpp"
-#include "../../../managers/input/trackpad/gestures/CloseGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/CursorZoomGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/FloatGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/FullscreenGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/LuaFunctionGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/MoveGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/ResizeGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/SpecialWorkspaceGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/WorkspaceSwipeGesture.hpp"
-#include "../../../managers/input/trackpad/gestures/ScrollMoveGesture.hpp"
-#include "../../../managers/permissions/DynamicPermissionManager.hpp"
+#include "../../../input/InputManager.hpp"
+#include "../../../input/trackpad/TrackpadGestures.hpp"
+#include "../../../input/trackpad/gestures/CloseGesture.hpp"
+#include "../../../input/trackpad/gestures/CursorZoomGesture.hpp"
+#include "../../../input/trackpad/gestures/FloatGesture.hpp"
+#include "../../../input/trackpad/gestures/FullscreenGesture.hpp"
+#include "../../../input/trackpad/gestures/LuaFunctionGesture.hpp"
+#include "../../../input/trackpad/gestures/MoveGesture.hpp"
+#include "../../../input/trackpad/gestures/ResizeGesture.hpp"
+#include "../../../input/trackpad/gestures/SpecialWorkspaceGesture.hpp"
+#include "../../../input/trackpad/gestures/WorkspaceSwipeGesture.hpp"
+#include "../../../input/trackpad/gestures/ScrollMoveGesture.hpp"
+#include "../../../permissions/DynamicPermissionManager.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -598,8 +598,8 @@ static int hlPermission(lua_State* L) {
     if (mode == PERMISSION_RULE_ALLOW_MODE_UNKNOWN)
         return Internal::configError(L, "hl.permission: unknown permission allow mode");
 
-    if (mgr->isFirstLaunch() && g_pDynamicPermissionManager)
-        g_pDynamicPermissionManager->addConfigPermissionRule(binary, type, mode);
+    if (mgr->isFirstLaunch() && Permissions::mgr())
+        Permissions::mgr()->addConfigPermissionRule(binary, type, mode);
 
     return 0;
 }
@@ -729,7 +729,7 @@ static int hlGesture(lua_State* L) {
     if (dirErr.errorCode != PARSE_ERROR_OK)
         return Internal::configError(L, std::format("hl.gesture: {}", dirErr.message));
 
-    const auto direction = g_pTrackpadGestures->dirForString(dirParser.parsed());
+    const auto direction = Input::Trackpad::gestures()->dirForString(dirParser.parsed());
     if (direction == TRACKPAD_GESTURE_DIR_NONE)
         return Internal::configError(L, std::format("hl.gesture: invalid direction \"{}\"", dirParser.parsed()));
 
@@ -871,10 +871,10 @@ static int hlGesture(lua_State* L) {
 
     if (functionRef.state()) {
         // this is a lua fn gesture
-        result = g_pTrackpadGestures->addGesture(makeUnique<CLuaFunctionGesture>(std::move(functionRef)), fingerCount, direction, modMask, deltaScale, disableInhibit);
+        result = Input::Trackpad::gestures()->addGesture(makeUnique<CLuaFunctionGesture>(std::move(functionRef)), fingerCount, direction, modMask, deltaScale, disableInhibit);
     } else if (startRef.state() || updateRef.state() || endRef.state()) {
-        result = g_pTrackpadGestures->addGesture(makeUnique<CLuaFunctionGesture>(std::move(startRef), std::move(updateRef), std::move(endRef)), fingerCount, direction, modMask,
-                                                 deltaScale, disableInhibit);
+        result = Input::Trackpad::gestures()->addGesture(makeUnique<CLuaFunctionGesture>(std::move(startRef), std::move(updateRef), std::move(endRef)), fingerCount, direction,
+                                                         modMask, deltaScale, disableInhibit);
     } else {
         CLuaConfigString actionParser("");
         auto             actionErr = Internal::parseTableField(L, 1, "action", actionParser);
@@ -884,25 +884,25 @@ static int hlGesture(lua_State* L) {
         const auto& action = actionParser.parsed();
 
         if (action == "workspace")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CWorkspaceSwipeGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CWorkspaceSwipeGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "resize")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CResizeTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CResizeTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "move")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CMoveTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CMoveTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "special")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CSpecialWorkspaceGesture>(workspaceName), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CSpecialWorkspaceGesture>(workspaceName), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "close")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CCloseTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CCloseTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "float")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CFloatTrackpadGesture>(mode), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CFloatTrackpadGesture>(mode), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "fullscreen")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CFullscreenTrackpadGesture>(mode), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CFullscreenTrackpadGesture>(mode), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "cursor_zoom" || action == "cursorZoom")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CCursorZoomTrackpadGesture>(zoomLevel, mode), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CCursorZoomTrackpadGesture>(zoomLevel, mode), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "scroll_move")
-            result = g_pTrackpadGestures->addGesture(makeUnique<CScrollMoveTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->addGesture(makeUnique<CScrollMoveTrackpadGesture>(), fingerCount, direction, modMask, deltaScale, disableInhibit);
         else if (action == "unset")
-            result = g_pTrackpadGestures->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
+            result = Input::Trackpad::gestures()->removeGesture(fingerCount, direction, modMask, deltaScale, disableInhibit);
         else
             return Internal::configError(L, std::format("hl.gesture: unknown action \"{}\"", action));
     }

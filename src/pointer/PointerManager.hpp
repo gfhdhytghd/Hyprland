@@ -18,7 +18,9 @@ namespace Render {
 #include <vector>
 
 class IHID;
-struct SEventLoopDoLaterLock;
+namespace EventLoop {
+    struct SEventLoopDoLaterLock;
+}
 namespace Render {
     class ITexture;
     class IFramebuffer;
@@ -207,10 +209,10 @@ namespace Pointer {
 
         SCursorImage m_currentCursorImage;
         // The representative lives only in m_currentCursorImage, including its texture cache.
-        std::vector<SCursorImageData> m_cursorImages;
+        std::vector<SCursorImageData>        m_cursorImages;
 
-        Vector2D                      m_pointerPos = {0, 0};
-        UP<SEventLoopDoLaterLock>     m_pendingCursorUpdate;
+        Vector2D                             m_pointerPos = {0, 0};
+        UP<EventLoop::SEventLoopDoLaterLock> m_pendingCursorUpdate;
 
         struct SMonitorPointerState {
             SMonitorPointerState(const PHLMONITOR& m) : monitor(m) {}

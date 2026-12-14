@@ -25,20 +25,20 @@ void CHost::init() {
     if (m_backend)
         return;
 
-    if (!g_pHyprRenderer || g_pHyprRenderer->type() != Render::IHyprRenderer::RT_GL) {
+    if (!Render::renderer() || Render::renderer()->type() != Render::IHyprRenderer::RT_GL) {
         LOG(Log::WARN, "[hyprtoolkit] the embedded backend requires the GL renderer, toolkit decorations are unavailable");
         return;
     }
 
     // the backend borrows the current context
-    Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     Hyprtoolkit::IBackend::SBackendCreationData common;
-    common.pLogConnection = makeShared<Hyprutils::CLI::CLoggerConnection>(Log::logger->hu());
+    common.pLogConnection = makeShared<Hyprutils::CLI::CLoggerConnection>(Log::logger()->hu());
     common.pLogConnection->setLogLevel(Log::DEBUG);
     common.pLogConnection->setName("hyprtoolkit");
 
-    m_eventLoop = makeShared<CEventLoop>(g_pCompositor->m_wlEventLoop);
+    m_eventLoop = makeShared<CEventLoop>(Core::compositor()->m_wlEventLoop);
     m_backend   = Hyprtoolkit::IEmbeddedBackend::create({.common = std::move(common), .eventLoop = m_eventLoop});
 
     if (!m_backend) {
@@ -58,8 +58,8 @@ void CHost::destroy() {
 
     m_events.destroy.emit();
 
-    if (Render::GL::g_pHyprOpenGL)
-        Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    if (Render::GL::gl())
+        Render::GL::gl()->makeEGLCurrent();
 
     m_backend->destroy();
     m_backend.reset();

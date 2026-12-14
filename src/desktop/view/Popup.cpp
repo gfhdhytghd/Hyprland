@@ -7,11 +7,11 @@
 #include "../state/PopupFadeout.hpp"
 #include "../../../protocols/wlr-layer-shell-unstable-v1.hpp"
 #include "../../protocols/core/Compositor.hpp"
-#include "../../managers/SeatManager.hpp"
+#include "../../seat/SeatManager.hpp"
 #include "../../animation/AnimationManager.hpp"
 #include "LayerSurface.hpp"
-#include "../../managers/input/InputManager.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../input/InputManager.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../render/scene/SceneSelection.hpp"
 #include "../../render/OpenGL.hpp"
@@ -87,7 +87,7 @@ bool CPopup::focusAvailable() const {
 
     if (!m_windowOwner.expired()) {
         const auto WINDOW = m_windowOwner.lock();
-        return WINDOW->mapped() && WINDOW->acceptsInput() && g_pHyprRenderer->shouldRenderWindow(WINDOW);
+        return WINDOW->mapped() && WINDOW->acceptsInput() && Render::renderer()->shouldRenderWindow(WINDOW);
     }
 
     if (!m_layerOwner.expired())
@@ -131,16 +131,16 @@ void CPopup::initAllSignals() {
     Animation::mgr()->createAnimation(0.f, m_alpha.get(POPUP_ALPHA_FADE), Config::animationTree()->getAnimationPropertyConfig("fadePopupsIn"), AVARDAMAGE_NONE);
     m_alpha.get(POPUP_ALPHA_FADE)->setUpdateCallback([this](auto) {
         //
-        g_pHyprRenderer->damageBox(CBox{coordsGlobal(), size()});
+        Render::renderer()->damageBox(CBox{coordsGlobal(), size()});
     });
     m_alpha.get(POPUP_ALPHA_FADE)
         ->setCallbackOnEnd(
             [this](auto) {
                 if (inert()) {
-                    g_pEventLoopManager->doLater([p = m_self] {
+                    EventLoop::mgr()->doLater([p = m_self] {
                         if (!p)
                             return;
-                        g_pHyprRenderer->damageBox(CBox{p->coordsGlobal(), p->size()});
+                        Render::renderer()->damageBox(CBox{p->coordsGlobal(), p->size()});
                         p->fullyDestroy();
                     });
                 }
@@ -208,13 +208,13 @@ void CPopup::onMap() {
 
     CBox       box = m_wlSurface->resource()->extends();
     box.translate(COORDS).expand(4);
-    g_pHyprRenderer->damageBox(box);
+    Render::renderer()->damageBox(box);
 
     m_lastPos = coordsRelativeToParent();
 
     invalidateTreeExtentsCache();
 
-    g_pInputManager->simulateMouseMovement();
+    Input::mgr()->simulateMouseMovement();
 
     setSubsurfaceHead(CSubsurface::create(m_self));
 
@@ -259,16 +259,16 @@ void CPopup::onUnmap() {
 
     CBox       box = m_wlSurface->resource()->extends();
     box.translate(COORDS).expand(4);
-    g_pHyprRenderer->damageBox(box);
+    Render::renderer()->damageBox(box);
 
     // damage the last popup's explicit max size as well
     box = CBox{COORDS, MAX_DAMAGE_SIZE}.expand(4);
-    g_pHyprRenderer->damageBox(box);
+    Render::renderer()->damageBox(box);
 
     m_lastSize = MAX_DAMAGE_SIZE;
 
-    const auto SNAPSHOT           = g_pHyprRenderer->makeSnapshotFB(m_self);
-    const auto WORKSPACE_SNAPSHOT = g_pHyprRenderer->makeSnapshotFB(m_self, Render::eSceneMode::WORKSPACE_WINDOWS);
+    const auto SNAPSHOT           = Render::renderer()->makeSnapshotFB(m_self);
+    const auto WORKSPACE_SNAPSHOT = Render::renderer()->makeSnapshotFB(m_self, Render::eSceneMode::WORKSPACE_WINDOWS);
     const auto SOURCEALPHA        = m_alpha.get(POPUP_ALPHA_FADE)->value();
 
     m_alpha.get(POPUP_ALPHA_FADE)->setConfig(Config::animationTree()->getAnimationPropertyConfig("fadePopupsOut"));
@@ -293,12 +293,12 @@ void CPopup::onUnmap() {
                 return;
 
             auto box = CBox{p->coordsGlobal(), p->size()};
-            g_pHyprRenderer->damageBox(box);
+            Render::renderer()->damageBox(box);
         },
         nullptr);
 
-    if (g_pSeatManager->pointerFocusInTree(m_wlSurface->resource()))
-        g_pInputManager->refocusPointer();
+    if (Seat::mgr()->pointerFocusInTree(m_wlSurface->resource()))
+        Input::mgr()->refocusPointer();
 }
 
 void CPopup::onCommit(bool ignoreSiblings) {
@@ -335,10 +335,10 @@ void CPopup::onCommit(bool ignoreSiblings) {
     if (m_lastSize != m_backend->surfaceSize() || m_requestedReposition || m_lastPos != COORDSLOCAL) {
         CBox box = {localToGlobal(m_lastPos), m_lastSize};
         box.expand(4);
-        g_pHyprRenderer->damageBox(box);
+        Render::renderer()->damageBox(box);
         m_lastSize = m_backend->surfaceSize();
         box        = {COORDS, m_lastSize};
-        g_pHyprRenderer->damageBox(box);
+        Render::renderer()->damageBox(box);
 
         m_lastPos = COORDSLOCAL;
 
@@ -348,7 +348,7 @@ void CPopup::onCommit(bool ignoreSiblings) {
     if (!ignoreSiblings && subsurfaceHead())
         subsurfaceHead()->recheckDamageForSubsurfaces();
 
-    g_pHyprRenderer->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
+    Render::renderer()->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
 
     m_requestedReposition = false;
 

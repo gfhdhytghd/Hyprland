@@ -1,8 +1,8 @@
 #include "PropRefresher.hpp"
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 
-#include "../../../managers/eventLoop/EventLoopManager.hpp"
-#include "../../../managers/input/InputManager.hpp"
+#include "../../../eventLoop/EventLoopManager.hpp"
+#include "../../../input/InputManager.hpp"
 #include "../../../render/Renderer.hpp"
 #include "../../../render/decorations/CHyprGroupBarDecoration.hpp"
 #include "../../../Compositor.hpp"
@@ -12,8 +12,8 @@
 #include "../../../desktop/rule/Engine.hpp"
 #include "../../../desktop/state/GlobalWindowController.hpp"
 #include "../../../state/MonitorState.hpp"
-#include "../../../state/WorkspacePlacementController.hpp"
-#include "../../../state/WorkspaceState.hpp"
+#include "../../../state/workspace/PlacementController.hpp"
+#include "../../../state/workspace/State.hpp"
 
 #include "../../shared/monitor/MonitorRuleManager.hpp"
 #include "../../shared/inotify/ConfigWatcher.hpp"
@@ -32,8 +32,8 @@ void CPropRefresher::scheduleRefresh(PropRefreshBits prop) {
 
     m_propsTripped |= prop;
 
-    if (!m_scheduled && g_pEventLoopManager) {
-        m_scheduledRefreshSeq = g_pEventLoopManager->doLater([this, weak = WP<CPropRefresher>{refresher()}] {
+    if (!m_scheduled && EventLoop::mgr()) {
+        m_scheduledRefreshSeq = EventLoop::mgr()->doLater([this, weak = WP<CPropRefresher>{refresher()}] {
             if (!weak)
                 return;
             refreshProp(true);
@@ -48,7 +48,7 @@ int CPropRefresher::executeScheduledRefreshImmediately() {
     if (!m_scheduled || m_scheduledRefreshSeq == 0)
         return 1;
 
-    g_pEventLoopManager->removeDoLater(m_scheduledRefreshSeq);
+    EventLoop::mgr()->removeDoLater(m_scheduledRefreshSeq);
     // m_scheduledRefreshSeq must be reset back to 0 during refreshProp() call
     refreshProp(false);
     return 0;
@@ -60,25 +60,25 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
     static auto PBLURENABLED = CConfigValue<Config::BOOL>("decoration:blur:enabled");
 
     if (m_propsTripped & REFRESH_INPUT_DEVICES) {
-        g_pInputManager->setKeyboardLayout();     // update kb layout
-        g_pInputManager->setPointerConfigs();     // update mouse cfgs
-        g_pInputManager->setTouchDeviceConfigs(); // update touch device cfgs
-        g_pInputManager->setTabletConfigs();      // update tablets
-        g_pInputManager->setTabletToolConfigs();  // update tablettools
+        Input::mgr()->setKeyboardLayout();     // update kb layout
+        Input::mgr()->setPointerConfigs();     // update mouse cfgs
+        Input::mgr()->setTouchDeviceConfigs(); // update touch device cfgs
+        Input::mgr()->setTabletConfigs();      // update tablets
+        Input::mgr()->setTabletToolConfigs();  // update tablettools
     }
 
     if (m_propsTripped & REFRESH_SCREEN_SHADER) {
-        g_pHyprRenderer->m_reloadScreenShader = true;
+        Render::renderer()->m_reloadScreenShader = true;
         for (auto const& m : State::monitorState()->monitors()) {
             if (!m)
                 continue;
 
-            g_pHyprRenderer->damageMonitor(m);
+            Render::renderer()->damageMonitor(m);
         }
     }
 
     if (m_propsTripped & REFRESH_BLUR_FB) {
-        g_pHyprRenderer->refreshBlurProvider();
+        Render::renderer()->refreshBlurProvider();
 
         for (auto const& m : State::monitorState()->monitors()) {
             if (!m || m->m_transformedSize.x <= 0 || m->m_transformedSize.y <= 0)
@@ -116,7 +116,7 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
                 continue;
 
             m->m_forceFullFrames = std::max(m->m_forceFullFrames, 2);
-            g_pHyprRenderer->damageMonitor(m);
+            Render::renderer()->damageMonitor(m);
             m->scheduleFrame();
         }
     }
@@ -136,7 +136,7 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
             if (!m)
                 continue;
 
-            g_layoutManager->recalculateMonitor(m);
+            Layout::mgr()->recalculateMonitor(m);
         }
 
         State::Workspace::placementController()->ensurePersistentWorkspacesPresent(
@@ -147,15 +147,15 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
         Layout::Supplementary::algoMatcher()->updateWorkspaceLayouts();
 
         for (auto const& m : State::monitorState()->monitors()) {
-            g_layoutManager->recalculateMonitor(m);
-            g_pHyprRenderer->damageMonitor(m);
+            Layout::mgr()->recalculateMonitor(m);
+            Render::renderer()->damageMonitor(m);
         }
     }
 
     if (m_propsTripped & REFRESH_CURSOR_ZOOMS) {
         for (auto const& m : State::monitorState()->monitors()) {
             *(m->m_cursorZoom) = *PZOOMFACTOR;
-            g_pHyprRenderer->damageMonitor(m);
+            Render::renderer()->damageMonitor(m);
         }
     }
 

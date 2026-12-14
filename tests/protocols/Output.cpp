@@ -17,7 +17,7 @@
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <config/supplementary/jeremy/Jeremy.hpp>
 #include <event/EventBus.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <output/Monitor.hpp>
 #include <render/Renderer.hpp>
 #include <render/pass/SurfacePassElement.hpp>
@@ -103,9 +103,9 @@ class COutputTest : public ::testing::Test {
   private:
     bool                                 m_installedGlobals = false;
     CHyprSignalListener                  m_outputBound;
-    UP<CCompositor>                      m_previousCompositor;
+    UP<Core::CCompositor>                m_previousCompositor;
     UP<CWLCompositorProtocol>            m_previousCompositorProtocol;
-    UP<CEventLoopManager>                m_previousEventLoop;
+    UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
     UP<Render::IHyprRenderer>            m_previousRenderer;
     UP<Event::CEventBus>                 m_previousEventBus;
     UP<Config::IConfigManager>           m_previousConfig;
@@ -131,10 +131,10 @@ void COutputTest::SetUp() {
     ASSERT_NE(m_client, nullptr);
     serverSocket.take(); // wl_client owns the socket now.
 
-    m_previousCompositor         = std::move(g_pCompositor);
+    m_previousCompositor         = std::move(Core::compositor());
     m_previousCompositorProtocol = std::move(PROTO::compositor);
-    m_previousEventLoop          = std::move(g_pEventLoopManager);
-    m_previousRenderer           = std::move(g_pHyprRenderer);
+    m_previousEventLoop          = std::move(EventLoop::mgr());
+    m_previousRenderer           = std::move(Render::renderer());
     m_previousEventBus           = std::move(Event::bus());
     m_previousConfig             = std::move(Config::mgr());
     m_previousWatcher            = std::move(Config::watcher());
@@ -144,12 +144,12 @@ void COutputTest::SetUp() {
     m_previousDefunctOutputs.swap(PROTO::defunctOutputs);
     m_installedGlobals = true;
 
-    Event::bus()                 = makeUnique<Event::CEventBus>();
-    g_pCompositor                = makeUnique<CCompositor>(true);
-    g_pCompositor->m_wlDisplay   = m_display.get();
-    g_pCompositor->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
+    Event::bus()                      = makeUnique<Event::CEventBus>();
+    Core::compositor()                = makeUnique<Core::CCompositor>(true);
+    Core::compositor()->m_wlDisplay   = m_display.get();
+    Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
     // Only construct config defaults; the dummy path is never loaded.
-    g_pCompositor->m_explicitConfigPath = "output-test.lua";
+    Core::compositor()->m_explicitConfigPath = "output-test.lua";
     Config::Supplementary::Jeremy::flushCachedCfgPath();
     Config::watcher() = makeUnique<Config::CConfigWatcher>();
     Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
@@ -190,7 +190,7 @@ void COutputTest::TearDown() {
     Config::animationTree().reset();
     Config::mgr().reset();
     Config::watcher().reset();
-    g_pCompositor.reset();
+    Core::compositor().reset();
     Event::bus().reset();
 
     PROTO::outputs.swap(m_previousOutputs);
@@ -202,10 +202,10 @@ void COutputTest::TearDown() {
     Config::watcher()       = std::move(m_previousWatcher);
     if (Config::mgr())
         CConfigValueBase::flushCaches();
-    g_pCompositor       = std::move(m_previousCompositor);
-    g_pEventLoopManager = std::move(m_previousEventLoop);
-    g_pHyprRenderer     = std::move(m_previousRenderer);
-    Event::bus()        = std::move(m_previousEventBus);
+    Core::compositor() = std::move(m_previousCompositor);
+    EventLoop::mgr()   = std::move(m_previousEventLoop);
+    Render::renderer() = std::move(m_previousRenderer);
+    Event::bus()       = std::move(m_previousEventBus);
     Config::Supplementary::Jeremy::flushCachedCfgPath();
 }
 
@@ -951,9 +951,9 @@ class COutputColorControlTest : public COutputTest {
     void SetUp() override {
         ASSERT_NO_FATAL_FAILURE(COutputTest::SetUp());
         Aquamarine::SBackendImplementationOptions backend;
-        backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
-        g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
-        ASSERT_TRUE(g_pCompositor->m_aqBackend);
+        backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
+        Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
+        ASSERT_TRUE(Core::compositor()->m_aqBackend);
         ASSERT_NO_FATAL_FAILURE(bindOutput());
         std::vector<SOutputTestEvent> events;
         readOutputEvents(events);

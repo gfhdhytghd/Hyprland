@@ -359,7 +359,7 @@ void CFluidJarBlurMaterial::transformState(CRenderContext& ctx, SState& state, c
 void CFluidJarBlurMaterial::allocateBuffers(std::array<SP<CGLFramebuffer>, 2>& buffers, const Vector2D& size, const std::string& name, DRMFormat format) const {
     for (auto& buffer : buffers) {
         if (!buffer)
-            buffer = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->createFB(name));
+            buffer = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->createFB(name));
         buffer->alloc(sc<int>(size.x), sc<int>(size.y), format);
     }
 }
@@ -368,8 +368,8 @@ void CFluidJarBlurMaterial::clearIntegerBuffers(const std::array<SP<CGLFramebuff
     constexpr std::array<GLuint, 4> CLEAR_VALUE = {};
     for (const auto& buffer : buffers) {
         buffer->bind();
-        g_pHyprRenderer->disableScissor();
-        g_pHyprRenderer->blend(false);
+        Render::renderer()->disableScissor();
+        Render::renderer()->blend(false);
         glClearBufferuiv(GL_COLOR, 0, CLEAR_VALUE.data());
     }
 }
@@ -377,8 +377,8 @@ void CFluidJarBlurMaterial::clearIntegerBuffers(const std::array<SP<CGLFramebuff
 void CFluidJarBlurMaterial::clearBuffers(const std::array<SP<CGLFramebuffer>, 2>& buffers, const std::array<float, 4>& color) const {
     for (const auto& buffer : buffers) {
         buffer->bind();
-        g_pHyprRenderer->setViewport(0, 0, sc<int>(buffer->m_size.x), sc<int>(buffer->m_size.y));
-        g_pHyprRenderer->disableScissor();
+        Render::renderer()->setViewport(0, 0, sc<int>(buffer->m_size.x), sc<int>(buffer->m_size.y));
+        Render::renderer()->disableScissor();
         glClearColor(color[0], color[1], color[2], color[3]);
         glClear(GL_COLOR_BUFFER_BIT);
     }
@@ -392,9 +392,9 @@ void CFluidJarBlurMaterial::drawInitialize(CRenderContext& ctx, const SState& st
     shader->setUniformFloat2(SHADER_FLUIDJAR_RESOLUTION, state.simulationSize.x, state.simulationSize.y);
     shader->setUniformFloat2(SHADER_FLUIDJAR_GRID_SIZE, state.gridSize.x, state.gridSize.y);
     shader->setUniformInt(SHADER_FLUIDJAR_PARTICLE_COUNT, state.particleCount);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 }
 
 void CFluidJarBlurMaterial::drawResample(CRenderContext& ctx, const SState& state, SP<CGLFramebuffer> source, SP<CGLFramebuffer> target, const Vector2D& oldGridSize,
@@ -416,9 +416,9 @@ void CFluidJarBlurMaterial::drawResample(CRenderContext& ctx, const SState& stat
     shader->setUniformFloat2(SHADER_FLUIDJAR_VELOCITY_SCALE, transform.velocityScale.x, transform.velocityScale.y);
     shader->setUniformFloat4(SHADER_FLUIDJAR_WALL_VELOCITIES, wallVelocities[0], wallVelocities[1], wallVelocities[2], wallVelocities[3]);
     shader->setUniformFloat(SHADER_FLUIDJAR_MASS, std::clamp(*PFLUIDMASS, 0.1F, 10.F));
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 }
 
 void CFluidJarBlurMaterial::drawHistoryResample(CRenderContext& ctx, SP<CGLFramebuffer> source, SP<CGLFramebuffer> target, const Vector2D& oldSize,
@@ -439,9 +439,9 @@ void CFluidJarBlurMaterial::drawHistoryResample(CRenderContext& ctx, SP<CGLFrame
     shader->setUniformFloat2(SHADER_FLUIDJAR_OLD_RESOLUTION, oldSize.x, oldSize.y);
     shader->setUniformFloat4(SHADER_FLUIDJAR_HISTORY_TRANSFORM, inverseScale.x, inverseScale.y, inverseOffset.x, inverseOffset.y);
     shader->setUniformFloat4(SHADER_FLUIDJAR_HISTORY_FALLBACK, fallback[0], fallback[1], fallback[2], fallback[3]);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 }
 
 void CFluidJarBlurMaterial::drawParticleStep(CRenderContext& ctx, SState& state, float dt) const {
@@ -463,9 +463,9 @@ void CFluidJarBlurMaterial::drawParticleStep(CRenderContext& ctx, SState& state,
     shader->setUniformFloat(SHADER_FLUIDJAR_DT, dt);
     shader->setUniformFloat(SHADER_FLUIDJAR_MASS, std::clamp(*PFLUIDMASS, 0.1F, 10.F));
     shader->setUniformFloat4(SHADER_FLUIDJAR_WALL_VELOCITIES, state.wallVelocities[0], state.wallVelocities[1], state.wallVelocities[2], state.wallVelocities[3]);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     state.currentParticles = 1 - state.currentParticles;
 }
 
@@ -483,9 +483,9 @@ void CFluidJarBlurMaterial::drawGraphStep(CRenderContext& ctx, SState& state) co
     shader->setUniformFloat2(SHADER_FLUIDJAR_GRID_SIZE, state.gridSize.x, state.gridSize.y);
     shader->setUniformInt(SHADER_FLUIDJAR_PARTICLE_COUNT, state.particleCount);
     shader->setUniformInt(SHADER_FLUIDJAR_FRAME, sc<int>(state.simulationFrame));
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     state.currentGraph = 1 - state.currentGraph;
 }
 
@@ -505,9 +505,9 @@ void CFluidJarBlurMaterial::drawTrackingStep(CRenderContext& ctx, SState& state)
     shader->setUniformFloat2(SHADER_FLUIDJAR_GRID_SIZE, state.gridSize.x, state.gridSize.y);
     shader->setUniformInt(SHADER_FLUIDJAR_PARTICLE_COUNT, state.particleCount);
     shader->setUniformInt(SHADER_FLUIDJAR_FRAME, sc<int>(state.simulationFrame));
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     state.currentTracking = 1 - state.currentTracking;
 }
 
@@ -524,9 +524,9 @@ void CFluidJarBlurMaterial::drawTrackingResample(CRenderContext& ctx, SP<CGLFram
     shader->setUniformInt(SHADER_FLUIDJAR_HISTORY_TEX, 0);
     shader->setUniformFloat2(SHADER_FLUIDJAR_OLD_RESOLUTION, oldSize.x, oldSize.y);
     shader->setUniformFloat4(SHADER_FLUIDJAR_HISTORY_TRANSFORM, inverseScale.x, inverseScale.y, inverseOffset.x, inverseOffset.y);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 }
 
 void CFluidJarBlurMaterial::drawVisualStep(CRenderContext& ctx, SState& state, int steps) const {
@@ -547,20 +547,20 @@ void CFluidJarBlurMaterial::drawVisualStep(CRenderContext& ctx, SState& state, i
     shader->setUniformFloat2(SHADER_FLUIDJAR_GRID_SIZE, state.gridSize.x, state.gridSize.y);
     shader->setUniformInt(SHADER_FLUIDJAR_PARTICLE_COUNT, state.particleCount);
     shader->setUniformFloat(SHADER_FLUIDJAR_VISUAL_RESPONSE, sc<float>(std::max(steps, 1)));
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     state.currentVisual = 1 - state.currentVisual;
     glActiveTexture(GL_TEXTURE0);
 }
 
 void CFluidJarBlurMaterial::preparePass(CRenderContext& ctx, SP<CGLFramebuffer> target, const Vector2D& size, WP<CShader> shader) const {
     target->bind();
-    g_pHyprRenderer->setViewport(0, 0, sc<int>(size.x), sc<int>(size.y));
-    g_pHyprRenderer->disableScissor();
-    g_pHyprRenderer->blend(false);
+    Render::renderer()->setViewport(0, 0, sc<int>(size.x), sc<int>(size.y));
+    Render::renderer()->disableScissor();
+    Render::renderer()->blend(false);
     const auto monitor = ctx.m_data.pMonitor;
-    const auto matrix  = g_pHyprRenderer->projectBoxToTarget(ctx, {0, 0, monitor->m_transformedSize.x, monitor->m_transformedSize.y});
+    const auto matrix  = Render::renderer()->projectBoxToTarget(ctx, {0, 0, monitor->m_transformedSize.x, monitor->m_transformedSize.y});
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, matrix.getMatrix());
 }
 
@@ -576,7 +576,7 @@ void CFluidJarBlurMaterial::scheduleNextFrame(const SState& state) const {
     const auto window = state.window.lock();
     if (!window)
         return;
-    g_pHyprRenderer->damageWindow(window);
+    Render::renderer()->damageWindow(window);
 }
 
 void CFluidJarBlurMaterial::pruneStates() {

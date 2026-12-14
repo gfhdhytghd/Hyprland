@@ -67,8 +67,8 @@ TEST(GLES2Conversion, SurfaceKeepsGuardedBlurAndExternalBranches) {
 class CGLES2ShaderTest : public testing::Test {
   protected:
     void SetUp() override {
-        m_previousCompositor = std::move(g_pCompositor);
-        g_pCompositor        = makeUnique<CCompositor>(true);
+        m_previousCompositor = std::move(Core::compositor());
+        Core::compositor()   = makeUnique<Core::CCompositor>(true);
         Config::Supplementary::Jeremy::flushCachedCfgPath();
         m_previousWatcher = std::move(Config::watcher());
         Config::watcher() = makeUnique<Config::CConfigWatcher>();
@@ -84,7 +84,7 @@ class CGLES2ShaderTest : public testing::Test {
         Config::watcher() = std::move(m_previousWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
-        g_pCompositor = std::move(m_previousCompositor);
+        Core::compositor() = std::move(m_previousCompositor);
         Config::Supplementary::Jeremy::flushCachedCfgPath();
     }
 
@@ -114,7 +114,7 @@ class CGLES2ShaderTest : public testing::Test {
     CShaderCompiler m_compiler;
 
   private:
-    UP<CCompositor>            m_previousCompositor;
+    UP<Core::CCompositor>      m_previousCompositor;
     UP<Config::IConfigManager> m_previousConfig;
     UP<Config::CConfigWatcher> m_previousWatcher;
 };

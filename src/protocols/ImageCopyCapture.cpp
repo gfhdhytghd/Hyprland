@@ -1,6 +1,6 @@
 #include "ImageCopyCapture.hpp"
-#include "../managers/screenshare/ScreenshareManager.hpp"
-#include "../managers/permissions/DynamicPermissionManager.hpp"
+#include "../screenshare/ScreenshareManager.hpp"
+#include "../permissions/DynamicPermissionManager.hpp"
 #include "../pointer/PointerManager.hpp"
 #include "./core/Seat.hpp"
 #include "LinuxDMABUF.hpp"
@@ -81,7 +81,7 @@ void CImageCopyCaptureSession::sendConstraints() {
     for (DRMFormat format : formats) {
         m_resource->sendShmFormat(NFormatUtils::drmToShm(format));
 
-        auto     modifiers = g_pHyprRenderer->getDRMFormatModifiers(format);
+        auto     modifiers = Render::renderer()->getDRMFormatModifiers(format);
 
         wl_array modsArr;
         wl_array_init(&modsArr);
@@ -342,7 +342,7 @@ void CImageCopyCaptureCursorSession::sendConstraints() {
     m_sessionResource->sendShmFormat(NFormatUtils::drmToShm(format));
 
     dev_t device    = PROTO::linuxDma ? PROTO::linuxDma->getMainDevice() : 0;
-    auto  modifiers = device ? g_pHyprRenderer->getDRMFormatModifiers(format) : std::vector<uint64_t>{};
+    auto  modifiers = device ? Render::renderer()->getDRMFormatModifiers(format) : std::vector<uint64_t>{};
     if (!modifiers.empty()) {
         wl_array modsArr{.size = modifiers.size() * sizeof(uint64_t), .data = modifiers.data()};
         m_sessionResource->sendDmabufFormat(format, &modsArr);
@@ -357,7 +357,7 @@ void CImageCopyCaptureCursorSession::sendConstraints() {
 }
 
 void CImageCopyCaptureCursorSession::sendCursorEvents() {
-    const auto PERM = g_pDynamicPermissionManager->clientPermissionMode(m_resource->client(), PERMISSION_TYPE_CURSOR_POS);
+    const auto PERM = Permissions::mgr()->clientPermissionMode(m_resource->client(), PERMISSION_TYPE_CURSOR_POS);
     if (PERM != PERMISSION_RULE_ALLOW_MODE_ALLOW)
         return;
 
@@ -550,7 +550,7 @@ void CImageCopyCaptureProtocol::bindManager(wl_client* client, void* data, uint3
             return;
         }
 
-        const auto PERM = g_pDynamicPermissionManager->clientPermissionMode(pMgr->client(), PERMISSION_TYPE_CURSOR_POS);
+        const auto PERM = Permissions::mgr()->clientPermissionMode(pMgr->client(), PERMISSION_TYPE_CURSOR_POS);
         if (PERM == PERMISSION_RULE_ALLOW_MODE_DENY)
             return;
 

@@ -169,34 +169,34 @@ namespace Render::GL {
         void SetUp() override {
             if (!m_compiler.initialize(3))
                 GTEST_SKIP() << "Surfaceless EGL with OpenGL ES 3 is unavailable";
-            m_previousCompositor                = std::move(g_pCompositor);
-            m_previousConfig                    = std::move(Config::mgr());
-            m_previousWatcher                   = std::move(Config::watcher());
-            g_pCompositor                       = makeUnique<CCompositor>(true);
-            g_pCompositor->m_explicitConfigPath = "icc-surface-test.lua";
+            m_previousCompositor                     = std::move(Core::compositor());
+            m_previousConfig                         = std::move(Config::mgr());
+            m_previousWatcher                        = std::move(Config::watcher());
+            Core::compositor()                       = makeUnique<Core::CCompositor>(true);
+            Core::compositor()->m_explicitConfigPath = "icc-surface-test.lua";
             Config::Supplementary::Jeremy::flushCachedCfgPath();
             Config::watcher() = makeUnique<Config::CConfigWatcher>();
             Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
             CConfigValueBase::flushCaches();
-            m_previous    = std::move(g_pHyprOpenGL);
-            g_pHyprOpenGL = UP<CHyprOpenGLImpl>{new CHyprOpenGLImpl(CHyprOpenGLImpl::STestContext{})};
+            m_previous       = std::move(Render::GL::gl());
+            Render::GL::gl() = UP<CHyprOpenGLImpl>{new CHyprOpenGLImpl(CHyprOpenGLImpl::STestContext{})};
         }
         void TearDown() override {
             if (IsSkipped())
                 return;
-            g_pHyprOpenGL     = std::move(m_previous);
+            Render::GL::gl()  = std::move(m_previous);
             Config::mgr()     = std::move(m_previousConfig);
             Config::watcher() = std::move(m_previousWatcher);
             if (Config::mgr())
                 CConfigValueBase::flushCaches();
-            g_pCompositor = std::move(m_previousCompositor);
+            Core::compositor() = std::move(m_previousCompositor);
             Config::Supplementary::Jeremy::flushCachedCfgPath();
         }
         void bindCM(const SP<CShader>& shader, PImageDescription target) {
             const auto settings = CCMSettingsCache{}.get(LINEAR_IMAGE_DESCRIPTION, target, {.sourceTF = CM_TRANSFER_FUNCTION_EXT_LINEAR});
-            g_pHyprOpenGL->passCMUniforms(shader, LINEAR_IMAGE_DESCRIPTION, target, false, -1, settings);
+            Render::GL::gl()->passCMUniforms(shader, LINEAR_IMAGE_DESCRIPTION, target, false, -1, settings);
         }
-        UP<CCompositor>            m_previousCompositor;
+        UP<Core::CCompositor>      m_previousCompositor;
         UP<Config::IConfigManager> m_previousConfig;
         UP<Config::CConfigWatcher> m_previousWatcher;
         CShaderCompiler            m_compiler;

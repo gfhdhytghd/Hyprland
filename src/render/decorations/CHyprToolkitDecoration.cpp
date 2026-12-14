@@ -21,7 +21,7 @@
 #include "../../hyprtoolkit/Host.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../../layout/supplementary/DragController.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../Framebuffer.hpp"
@@ -120,7 +120,7 @@ void CHyprToolkitDecoration::draw(CRenderContext& ctx, PHLMONITOR pMonitor, floa
     data.box                   = box;
     data.a                     = a;
     data.workspacePresentation = presentation;
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
+    Render::renderer()->addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
 }
 
 eDecorationType CHyprToolkitDecoration::getDecorationType() {
@@ -132,7 +132,7 @@ void CHyprToolkitDecoration::updateWindow(PHLWINDOW pWindow) {
 
     if (VISIBLE != m_visible) {
         m_visible = VISIBLE;
-        g_pDecorationPositioner->repositionDeco(this);
+        Render::decorationPositioner()->repositionDeco(this);
     }
 
     damageEntire();
@@ -143,7 +143,7 @@ void CHyprToolkitDecoration::damageEntire() {
     if (!WINDOW)
         return;
 
-    g_pHyprRenderer->damageBox(renderBox(WINDOW->presentation().renderPresentation()));
+    Render::renderer()->damageBox(renderBox(WINDOW->presentation().renderPresentation()));
 }
 
 bool CHyprToolkitDecoration::onInputOnDeco(const eInputType type, const Vector2D& coords, std::any data) {
@@ -201,7 +201,7 @@ void CHyprToolkitDecoration::renderIfNeeded() {
         return;
 
     if (!m_framebuffer)
-        m_framebuffer = g_pHyprRenderer->createFB("toolkit decoration");
+        m_framebuffer = Render::renderer()->createFB("toolkit decoration");
 
     const bool REALLOCATED = !m_framebuffer->isAllocated() || m_framebuffer->m_size != m_pixelSize;
     if (!m_framebuffer->alloc(m_pixelSize.x, m_pixelSize.y))
@@ -210,7 +210,7 @@ void CHyprToolkitDecoration::renderIfNeeded() {
     // before rendering: animations request their next frame while rendering
     m_needsRender = false;
 
-    GL::CFramebufferBindingGuard guard(g_pHyprRenderer->glBackend());
+    GL::CFramebufferBindingGuard guard(Render::renderer()->glBackend());
     m_framebuffer->bind();
 
     try {
@@ -252,7 +252,7 @@ void CHyprToolkitDecoration::pointerLeave() {
     m_leftPressed = false;
 
     if (m_cursorSet) {
-        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DECORATION);
+        Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DECORATION);
         m_cursorSet = false;
     }
 
@@ -271,8 +271,8 @@ void CHyprToolkitDecoration::startPendingDrag() {
     // only on motion, a plain click shouldn't pick up the window. CKeybindManager::onMouseEvent ends it on release.
     m_dragPending = false;
 
-    if (const auto WINDOW = window(); WINDOW && WINDOW->layoutTarget() && !g_layoutManager->dragController()->target())
-        g_layoutManager->beginDragTarget(WINDOW->layoutTarget(), MBIND_MOVE);
+    if (const auto WINDOW = window(); WINDOW && WINDOW->layoutTarget() && !Layout::mgr()->dragController()->target())
+        Layout::mgr()->beginDragTarget(WINDOW->layoutTarget(), MBIND_MOVE);
 }
 
 PHLWINDOW CHyprToolkitDecoration::window() const {
@@ -293,13 +293,13 @@ CBox CHyprToolkitDecoration::renderBox(const SWindowRenderPresentation& presenta
         return {};
 
     CBox box = m_assignedBox;
-    box.translate(g_pDecorationPositioner->getEdgeDefinedPoint(m_provider->spec().edge, WINDOW));
+    box.translate(Render::decorationPositioner()->getEdgeDefinedPoint(m_provider->spec().edge, WINDOW));
     box.translate(presentation.workspaceOffset + presentation.floatingOffset);
     return box;
 }
 
 Vector2D CHyprToolkitDecoration::toLocal(const Vector2D& coords) {
-    return coords - g_pDecorationPositioner->getWindowDecorationBox(this).pos();
+    return coords - Render::decorationPositioner()->getWindowDecorationBox(this).pos();
 }
 
 bool CHyprToolkitDecoration::updateSize() {
@@ -332,7 +332,7 @@ void CHyprToolkitDecoration::onFrameRequested() {
         return;
 
     // animations request their next frame while rendering, the commit of the current one would drop it
-    g_pEventLoopManager->doLater([monitor = WINDOW->m_monitor] {
+    EventLoop::mgr()->doLater([monitor = WINDOW->m_monitor] {
         if (monitor)
             monitor->scheduleFrame();
     });
@@ -345,7 +345,7 @@ void CHyprToolkitDecoration::onDamage(const CRegion& damage) {
 
     CRegion global = damage.copy();
     global.translate(renderBox(WINDOW->presentation().renderPresentation()).pos());
-    g_pHyprRenderer->damageRegion(global);
+    Render::renderer()->damageRegion(global);
 }
 
 void CHyprToolkitDecoration::onCursorChanged(Hyprtoolkit::ePointerShape shape) {
@@ -353,13 +353,13 @@ void CHyprToolkitDecoration::onCursorChanged(Hyprtoolkit::ePointerShape shape) {
         return;
 
     if (const auto NAME = cursorName(shape); NAME) {
-        Pointer::Cursor::overrideController->setOverride(NAME, Pointer::Cursor::CURSOR_OVERRIDE_DECORATION);
+        Pointer::Cursor::overrideController()->setOverride(NAME, Pointer::Cursor::CURSOR_OVERRIDE_DECORATION);
         m_cursorSet = true;
         return;
     }
 
     if (m_cursorSet) {
-        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DECORATION);
+        Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_DECORATION);
         m_cursorSet = false;
     }
 }

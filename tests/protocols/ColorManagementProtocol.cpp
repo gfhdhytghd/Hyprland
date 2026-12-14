@@ -40,7 +40,7 @@ class CColorManagementProtocolTest : public ::testing::Test {
     wl_client*                                                 m_client           = nullptr; // Owned by m_display.
     bool                                                       m_installedGlobals = false;
     UP<Event::CEventBus>                                       m_previousBus;
-    UP<CCompositor>                                            m_previousCompositor;
+    UP<Core::CCompositor>                                      m_previousCompositor;
     UP<Config::IConfigManager>                                 m_previousConfig;
     UP<Config::CConfigWatcher>                                 m_previousWatcher;
     UP<CColorManagementProtocol>                               m_previousColor;
@@ -59,15 +59,15 @@ void CColorManagementProtocolTest::SetUp() {
     m_client = wl_client_create(m_display.get(), server.get());
     ASSERT_NE(m_client, nullptr);
     server.take();
-    m_installedGlobals           = true;
-    m_previousCompositor         = std::move(g_pCompositor);
-    g_pCompositor                = makeUnique<CCompositor>(true);
-    g_pCompositor->m_wlDisplay   = m_display.get();
-    g_pCompositor->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
-    m_previousWatcher            = std::move(Config::watcher());
-    Config::watcher()            = makeUnique<Config::CConfigWatcher>();
-    m_previousConfig             = std::move(Config::mgr());
-    Config::mgr()                = makeUnique<Config::Lua::CConfigManager>();
+    m_installedGlobals                = true;
+    m_previousCompositor              = std::move(Core::compositor());
+    Core::compositor()                = makeUnique<Core::CCompositor>(true);
+    Core::compositor()->m_wlDisplay   = m_display.get();
+    Core::compositor()->m_wlEventLoop = wl_display_get_event_loop(m_display.get());
+    m_previousWatcher                 = std::move(Config::watcher());
+    Config::watcher()                 = makeUnique<Config::CConfigWatcher>();
+    m_previousConfig                  = std::move(Config::mgr());
+    Config::mgr()                     = makeUnique<Config::Lua::CConfigManager>();
     CConfigValueBase::flushCaches();
     m_previousBus           = std::move(Event::bus());
     Event::bus()            = makeUnique<Event::CEventBus>();
@@ -94,8 +94,8 @@ void CColorManagementProtocolTest::TearDown() {
     Config::watcher()      = std::move(m_previousWatcher);
     if (Config::mgr())
         CConfigValueBase::flushCaches();
-    Event::bus()  = std::move(m_previousBus);
-    g_pCompositor = std::move(m_previousCompositor);
+    Event::bus()       = std::move(m_previousBus);
+    Core::compositor() = std::move(m_previousCompositor);
 }
 
 void CColorManagementProtocolTest::request(uint32_t object, uint16_t opcode, std::initializer_list<uint32_t> arguments) {

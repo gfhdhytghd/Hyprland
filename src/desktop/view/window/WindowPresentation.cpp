@@ -6,7 +6,7 @@
 #include "../../../config/ConfigValue.hpp"
 #include "../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../layout/target/Target.hpp"
-#include "../../../managers/fullscreen/FullscreenController.hpp"
+#include "../../../fullscreen/FullscreenController.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../output/MonitorWindowTransaction.hpp"
 #include "../../../protocols/core/Compositor.hpp"
@@ -106,7 +106,7 @@ void CWindowPresentation::addDecoration(SP<IHyprWindowDecoration> decoration) {
     if (m_window.mapped())
         decoration->onWindowMap();
 
-    g_pDecorationPositioner->forceRecalcFor(m_window.m_self.lock());
+    Render::decorationPositioner()->forceRecalcFor(m_window.m_self.lock());
     updateDecorations();
 
     if (m_window.layoutTarget())
@@ -123,7 +123,7 @@ void CWindowPresentation::removeDecoration(IHyprWindowDecoration* decoration) {
         return;
 
     m_decosToRemove.push_back(decoration);
-    g_pDecorationPositioner->forceRecalcFor(m_window.m_self.lock());
+    Render::decorationPositioner()->forceRecalcFor(m_window.m_self.lock());
     updateDecorations();
 
     if (m_window.layoutTarget())
@@ -136,7 +136,7 @@ void CWindowPresentation::updateDecorations() {
         if (IT == m_windowDecorations.end())
             continue;
 
-        g_pDecorationPositioner->uncacheDecoration(IT->get());
+        Render::decorationPositioner()->uncacheDecoration(IT->get());
         m_windowDecorations.erase(IT);
     }
 
@@ -145,7 +145,7 @@ void CWindowPresentation::updateDecorations() {
     if (!m_window.mapped() || m_window.isHidden())
         return;
 
-    g_pDecorationPositioner->onWindowUpdate(m_window.m_self.lock());
+    Render::decorationPositioner()->onWindowUpdate(m_window.m_self.lock());
 
     const CDecorationSnapshot SNAPSHOT{m_windowDecorations};
     for (const auto& decoration : SNAPSHOT.decorations()) {
@@ -157,7 +157,7 @@ void CWindowPresentation::updateDecorations() {
 
 void CWindowPresentation::uncacheDecorations() {
     for (const auto& decoration : m_windowDecorations)
-        g_pDecorationPositioner->uncacheDecoration(decoration.get());
+        Render::decorationPositioner()->uncacheDecoration(decoration.get());
 }
 
 bool CWindowPresentation::checkInputOnDecorations(eInputType type, const Vector2D& coordinates, std::any data) {
@@ -170,7 +170,7 @@ bool CWindowPresentation::checkInputOnDecorations(eInputType type, const Vector2
             continue;
         if (!(decoration->getDecorationFlags() & DECORATION_ALLOWS_MOUSE_INPUT))
             continue;
-        if (!g_pDecorationPositioner->getWindowDecorationBox(decoration.get()).containsPoint(coordinates))
+        if (!Render::decorationPositioner()->getWindowDecorationBox(decoration.get()).containsPoint(coordinates))
             continue;
         if (decoration->onInputOnDeco(type, coordinates, data))
             return true;
@@ -368,15 +368,15 @@ void CWindowPresentation::discardPendingState() {
         return;
 
     const auto SELF = m_window.m_self.lock();
-    if (g_pHyprRenderer && SELF)
-        g_pHyprRenderer->damageWindow(SELF);
+    if (Render::renderer() && SELF)
+        Render::renderer()->damageWindow(SELF);
     const auto WORKSPACE = std::exchange(m_heldWorkspace, std::nullopt);
     m_heldFullscreen.reset();
     const auto ALPHA = std::exchange(m_pendingFullscreenAlpha, std::nullopt);
     if (ALPHA)
         applyFullscreenAlpha(*ALPHA);
-    if (g_pHyprRenderer && SELF)
-        g_pHyprRenderer->damageWindow(SELF);
+    if (Render::renderer() && SELF)
+        Render::renderer()->damageWindow(SELF);
 }
 
 void CWindowPresentation::animateWorkspaceMove(PHLWORKSPACE source, bool wasVisible) {

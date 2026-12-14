@@ -4,7 +4,7 @@
 #include "../../desktop/view/window/Window.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../protocols/DRMSyncobj.hpp"
-#include "../../managers/input/InputManager.hpp"
+#include "../../input/InputManager.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../Renderer.hpp"
 #include "../SurfaceGeometry.hpp"
@@ -25,7 +25,7 @@ CBox CSurfacePassElement::getTexBox() {
 
     const double outputX = -m_data.pMonitor->m_position.x, outputY = -m_data.pMonitor->m_position.y;
 
-    const auto   INTERACTIVERESIZEINPROGRESS = m_data.pWindow && g_layoutManager->dragController()->target() && g_layoutManager->dragController()->mode() == MBIND_RESIZE;
+    const auto   INTERACTIVERESIZEINPROGRESS = m_data.pWindow && Layout::mgr()->dragController()->target() && Layout::mgr()->dragController()->mode() == MBIND_RESIZE;
     auto         PSURFACE                    = Desktop::View::CWLSurface::fromResource(m_data.surface);
 
     CBox         windowBox;
@@ -93,7 +93,7 @@ bool CSurfacePassElement::needsLiveBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return BLUR;
 
-    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool NEWOPTIM = Render::renderer()->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
 
     return BLUR && (m_data.blockBlurOptimization || !NEWOPTIM);
 }
@@ -110,7 +110,7 @@ bool CSurfacePassElement::needsPrecomputeBlur(Render::CRenderContext& ctx) {
     if (m_data.popup)
         return false;
 
-    const bool NEWOPTIM = g_pHyprRenderer->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
+    const bool NEWOPTIM = Render::renderer()->shouldUseNewBlurOptimizations(ctx, m_data.pLS, m_data.pWindow);
 
     return BLUR && NEWOPTIM && !m_data.blockBlurOptimization;
 }

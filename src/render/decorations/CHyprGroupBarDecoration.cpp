@@ -6,8 +6,8 @@
 #include "../../desktop/state/WindowState.hpp"
 #include "../../desktop/view/Group.hpp"
 #include "../../desktop/view/window/Window.hpp"
-#include "../../managers/input/InputManager.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../input/InputManager.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../../layout/target/WindowTarget.hpp"
 #include "../../layout/LayoutManager.hpp"
 #include "../../layout/supplementary/DragController.hpp"
@@ -96,7 +96,7 @@ void CHyprGroupBarDecoration::updateWindow(PHLWINDOW pWindow) {
 void CHyprGroupBarDecoration::damageEntire() {
     auto box = assignedBoxGlobal();
     box.translate(m_window->presentation().floatingOffset());
-    g_pHyprRenderer->damageBox(box);
+    Render::renderer()->damageBox(box);
 }
 
 void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMonitor, float const& a, const Render::SWindowRenderPresentation& presentation) {
@@ -106,7 +106,7 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
     const bool VISIBLE = visible();
 
     if (!m_bLastVisibilityStatus.has_value() || VISIBLE != *m_bLastVisibilityStatus) {
-        g_pDecorationPositioner->repositionDeco(this);
+        Render::decorationPositioner()->repositionDeco(this);
         m_bLastVisibilityStatus = VISIBLE;
     }
 
@@ -149,7 +149,7 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
 
     const auto DESIREDHEIGHT = *PSTACKED ? (ONEBARHEIGHT * m_dwGroupMembers.size()) + (*POUTERGAP * *PKEEPUPPERGAP) : (*POUTERGAP * (1 + *PKEEPUPPERGAP)) + ONEBARHEIGHT;
     if (DESIREDHEIGHT != ASSIGNEDBOX.h)
-        g_pDecorationPositioner->repositionDeco(this);
+        Render::decorationPositioner()->repositionDeco(this);
 
     float xoff = 0;
     float yoff = 0;
@@ -311,7 +311,8 @@ CTitleTex::CTitleTex(PHLWINDOW pWindow, const Vector2D& bufferSize, const float 
 
     const auto       FONTFAMILY = *PTITLEFONTFAMILY != STRVAL_EMPTY ? *PTITLEFONTFAMILY : *FALLBACKFONT;
 
-#define RENDER_TEXT(color, weight) g_pHyprRenderer->renderText(pWindow->metadata().title(), (color), *PTITLEFONTSIZE* monitorScale, false, FONTFAMILY, bufferSize.x - 2, (weight));
+#define RENDER_TEXT(color, weight)                                                                                                                                                 \
+    Render::renderer()->renderText(pWindow->metadata().title(), (color), *PTITLEFONTSIZE* monitorScale, false, FONTFAMILY, bufferSize.x - 2, (weight));
     m_texActive         = RENDER_TEXT(COLORACTIVE, FONTWEIGHTACTIVE->m_value);
     m_texInactive       = RENDER_TEXT(COLORINACTIVE, FONTWEIGHTINACTIVE->m_value);
     m_texLockedActive   = RENDER_TEXT(COLORLOCKEDACTIVE, FONTWEIGHTACTIVE->m_value);
@@ -351,7 +352,7 @@ static SP<ITexture> renderGradient(Config::CGradientValueData* grad) {
     cairo_surface_flush(CAIROSURFACE);
 
     // copy the data to an OpenGL texture we have
-    auto tex = g_pHyprRenderer->createTexture(CAIROSURFACE);
+    auto tex = Render::renderer()->createTexture(CAIROSURFACE);
     // the stops are sRGB config colors, like the solid indicator colors
     if (tex)
         tex->m_imageDescription = NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION;
@@ -417,7 +418,7 @@ bool CHyprGroupBarDecoration::onBeginWindowDragOnDeco(const Vector2D& pos) {
     GROUP->remove(pWindow);
 
     // start a move drag on it
-    g_layoutManager->dragController()->dragBegin(pWindow->layoutTarget(), MBIND_MOVE);
+    Layout::mgr()->dragController()->dragBegin(pWindow->layoutTarget(), MBIND_MOVE);
 
     if (!Desktop::focusState()->isWindowActive(pWindow))
         Desktop::focusState()->rawWindowFocus(pWindow, Desktop::FOCUS_REASON_CLICK);
@@ -432,7 +433,7 @@ bool CHyprGroupBarDecoration::onEndWindowDragOnDeco(const Vector2D& pos, PHLWIND
     static auto PSTACKED                         = CConfigValue<Config::BOOL>("group:groupbar:stacked");
     static auto POUTERGAP                        = CConfigValue<Config::INTEGER>("group:groupbar:gaps_out");
     static auto PINNERGAP                        = CConfigValue<Config::INTEGER>("group:groupbar:gaps_in");
-    const bool  FLOATEDINTOTILED                 = !m_window->isFloating() && !g_layoutManager->dragController()->draggingTiled();
+    const bool  FLOATEDINTOTILED                 = !m_window->isFloating() && !Layout::mgr()->dragController()->draggingTiled();
 
     if (!pDraggedWindow->grouping().canBeGroupedInto(m_window->grouping().group()) || (*PDRAGINTOGROUP != 1 && *PDRAGINTOGROUP != 2) ||
         (FLOATEDINTOTILED && !*PMERGEFLOATEDINTOTILEDONGROUPBAR) || (!*PMERGEGROUPSONGROUPBAR && pDraggedWindow->grouping().group()))
@@ -551,7 +552,7 @@ CBox CHyprGroupBarDecoration::assignedBoxGlobal() {
 
 CBox CHyprGroupBarDecoration::assignedBoxGlobal(const Render::SWindowRenderPresentation& presentation) {
     CBox box = m_assignedBox;
-    box.translate(g_pDecorationPositioner->getEdgeDefinedPoint(DECORATION_EDGE_TOP, m_window));
+    box.translate(Render::decorationPositioner()->getEdgeDefinedPoint(DECORATION_EDGE_TOP, m_window));
 
     box.translate(presentation.workspaceOffset);
 

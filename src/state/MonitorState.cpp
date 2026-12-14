@@ -8,7 +8,7 @@
 #include "../protocols/ColorManagement.hpp"
 #include "../output/MonitorFrameScheduler.hpp"
 #include "../Compositor.hpp"
-#include "../managers/input/InputManager.hpp"
+#include "../input/InputManager.hpp"
 #include "../pointer/PointerManager.hpp"
 #include "../pointer/PointerController.hpp"
 
@@ -82,7 +82,7 @@ static void checkDefaultCursorWarp(PHLMONITOR monitor) {
     if (firstLaunch) {
         firstLaunch = false;
         Pointer::pointerController()->warpTo(POS, true);
-        g_pInputManager->refocus();
+        Input::mgr()->refocus();
         return;
     }
 
@@ -91,7 +91,7 @@ static void checkDefaultCursorWarp(PHLMONITOR monitor) {
         if (MONITOR && MONITOR->m_id == monitor->m_id) {
             cursorDefaultDone = true;
             Pointer::pointerController()->warpTo(POS, true);
-            g_pInputManager->refocus();
+            Input::mgr()->refocus();
             return;
         }
     }
@@ -99,7 +99,7 @@ static void checkDefaultCursorWarp(PHLMONITOR monitor) {
     // modechange happened check if cursor is on that monitor and warp it to middle to not place it out of bounds if resolution changed.
     if (State::monitorState()->query().vec(Pointer::mgr()->untransformedPosition()).run() == monitor) {
         Pointer::pointerController()->warpTo(POS, true);
-        g_pInputManager->refocus();
+        Input::mgr()->refocus();
     }
 }
 
@@ -121,8 +121,8 @@ void CMonitorStateTracker::add(PHLMONITOR mon) {
 
     // ready to process if we have a real monitor
 
-    if ((!g_pHyprRenderer->m_mostHzMonitor || mon->m_refreshRate > g_pHyprRenderer->m_mostHzMonitor->m_refreshRate) && mon->m_enabled)
-        g_pHyprRenderer->m_mostHzMonitor = mon;
+    if ((!Render::renderer()->m_mostHzMonitor || mon->m_refreshRate > Render::renderer()->m_mostHzMonitor->m_refreshRate) && mon->m_enabled)
+        Render::renderer()->m_mostHzMonitor = mon;
 
     Config::monitorRuleMgr()->scheduleReload();
 
@@ -132,10 +132,10 @@ void CMonitorStateTracker::add(PHLMONITOR mon) {
 
     mon->updateSurfaceScaleTransformDetails();
 
-    g_pHyprRenderer->damageMonitor(mon);
+    Render::renderer()->damageMonitor(mon);
     mon->m_frameScheduler->onFrame();
 
-    if (PROTO::colorManagement && g_pCompositor->shouldChangePreferredImageDescription())
+    if (PROTO::colorManagement && Core::compositor()->shouldChangePreferredImageDescription())
         PROTO::colorManagement->onImagePreferredChanged();
 }
 

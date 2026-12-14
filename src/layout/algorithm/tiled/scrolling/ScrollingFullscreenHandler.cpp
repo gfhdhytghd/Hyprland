@@ -11,8 +11,8 @@
 #include "../../../../desktop/view/window/WindowGroupMembership.hpp"
 #include "../../../../desktop/view/window/WindowPresentation.hpp"
 
-#include "../../../../managers/fullscreen/FullscreenController.hpp"
-#include "../../../../managers/fullscreen/handler/FullscreenHandler.hpp"
+#include "../../../../fullscreen/FullscreenController.hpp"
+#include "../../../../fullscreen/handler/FullscreenHandler.hpp"
 
 #include "../../../../layout/algorithm/tiled/scrolling/ScrollingFullscreenHandler.hpp"
 #include "../../../../layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp"
@@ -33,7 +33,7 @@ CScrollingFullscreenHandler::CScrollingFullscreenHandler(Layout::Tiled::CScrolli
 CScrollingFullscreenHandler::~CScrollingFullscreenHandler() {
 
     // No need for extra cleanup of FS lists when compositor is shutting down anyway
-    if (g_pCompositor->m_isShuttingDown)
+    if (Core::compositor()->m_isShuttingDown)
         return;
 
     // sift through any expired entries in case the following loop fucks us - read CScrollingFullscreenHandler::removeFsTarget()
@@ -173,7 +173,7 @@ eFullscreenRequestResult CScrollingFullscreenHandler::requestFullscreen(const SF
         if (*PDIRECTSCANOUT == 1 || (*PDIRECTSCANOUT == 2 && WINDOW->getContentType() == NContentType::CONTENT_TYPE_GAME)) {
             auto surf = WINDOW->getSolitaryResource();
             if (surf)
-                g_pHyprRenderer->setSurfaceScanoutMode(surf, nullptr);
+                Render::renderer()->setSurfaceScanoutMode(surf, nullptr);
         }
         Config::monitorRuleMgr()->ensureVRR(MONITOR);
     }
@@ -310,7 +310,7 @@ void CScrollingFullscreenHandler::updateTargetRulesAndDecos(const SP<Layout::ITa
         WINDOW->presentation().updateDecorations();
     }
 
-    // Normally, FS controller's FS state setter's method of handling window rules should be used; but calling g_layoutManager->recalculateMonitor(MONITOR) and getSpace()->recalculate()
+    // Normally, FS controller's FS state setter's method of handling window rules should be used; but calling Layout::mgr()->recalculateMonitor(MONITOR) and getSpace()->recalculate()
     // here would lead to an inf recursion
     // Concern: if the user executes a premature prop refresh, this might cause another prop refresh to be enqueued if the variables in the if cond aren't properly updated by setNoMembersAboveFullscreen()
     Config::Supplementary::refresher()->scheduleRefresh(Config::Supplementary::REFRESH_WINDOW_STATES | Config::Supplementary::REFRESH_MONITOR_STATES);
@@ -556,7 +556,7 @@ void CScrollingFullscreenHandler::removeFsTarget(SP<Layout::ITarget> target) {
     // iterator in the list; which would corrupt the map if that next iter is also nullptr. We let this go through on the offchance that there is Ǝ! expired entries or the erase hits the right expired target but it is
     // non-deterministic
     if (!target)
-        Log::logger->log(
+        Log::logger()->log(
             Log::CRIT,
             "IFullscreenHandler::removeFsTarget() called with target = nullptr. This is possibly non-deterministic and should NOT happen. This is a bug and should be reported!");
 
@@ -651,7 +651,7 @@ void CScrollingFullscreenHandler::sScrollingDataRecalculateHelper(const SP<Layou
         if ((*PDIRECTSCANOUT == 1 || (*PDIRECTSCANOUT == 2 && LAST_FS_LAYOUT_HANDLED_TILED_WINDOW->getContentType() == NContentType::CONTENT_TYPE_GAME))) {
             auto surf = LAST_FS_LAYOUT_HANDLED_TILED_WINDOW->getSolitaryResource();
             if (surf)
-                g_pHyprRenderer->setSurfaceScanoutMode(surf, nullptr);
+                Render::renderer()->setSurfaceScanoutMode(surf, nullptr);
         }
     }
     // If we are scrolling onto, or have newly FSed a window
@@ -663,7 +663,7 @@ void CScrollingFullscreenHandler::sScrollingDataRecalculateHelper(const SP<Layou
             // ignore if DS is disabled.
             auto surf = CURRENT_LAYOUT_HANDLED_FS_WINDOW->getSolitaryResource();
             if (surf)
-                g_pHyprRenderer->setSurfaceScanoutMode(surf, MONITOR->m_self.lock());
+                Render::renderer()->setSurfaceScanoutMode(surf, MONITOR->m_self.lock());
         }
     }
     Config::monitorRuleMgr()->ensureVRR(MONITOR);
@@ -786,7 +786,7 @@ void CScrollingFullscreenHandler::updateFullscreenFade(bool coversMonitor) {
         // pointer lock of a fullscreen window on the monitor's active workspace.
         const auto WORKSPACE = getSpace() ? getSpace()->workspace() : nullptr;
         if (WORKSPACE && WORKSPACE->visible())
-            g_pInputManager->unconstrainMouse();
+            Input::mgr()->unconstrainMouse();
         for (const auto& fs : m_fsTargets) {
             if (!fs.first)
                 continue;

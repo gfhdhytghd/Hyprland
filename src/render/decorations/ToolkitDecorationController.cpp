@@ -15,7 +15,7 @@
 #include "../../desktop/view/window/WindowPresentation.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../hyprtoolkit/Host.hpp"
-#include "../../managers/SessionLockManager.hpp"
+#include "../../sessionLock/SessionLockManager.hpp"
 #include "../OpenGL.hpp"
 #include "../Renderer.hpp"
 
@@ -115,11 +115,11 @@ void CDecorationController::renderFor(PHLMONITOR monitor) {
     if (m_decorations.empty() || !toolkitAvailable())
         return;
 
-    Render::GL::g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     for (const auto& deco : liveDecorations()) {
         const auto WINDOW = deco->window();
-        if (!WINDOW || !g_pHyprRenderer->shouldRenderWindow(WINDOW, monitor))
+        if (!WINDOW || !Render::renderer()->shouldRenderWindow(WINDOW, monitor))
             continue;
 
         deco->renderIfNeeded();
@@ -143,7 +143,7 @@ void CDecorationController::onMouseMove(const Vector2D& coords) {
 }
 
 SP<CHyprToolkitDecoration> CDecorationController::decorationAt(const Vector2D& coords) {
-    if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked())
+    if (SessionLock::mgr() && SessionLock::mgr()->isSessionLocked())
         return nullptr;
 
     const auto WINDOW = Desktop::viewState()->hitTest().windowAt(coords, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
@@ -154,7 +154,7 @@ SP<CHyprToolkitDecoration> CDecorationController::decorationAt(const Vector2D& c
         if (deco->window() != WINDOW || !(deco->getDecorationFlags() & DECORATION_ALLOWS_MOUSE_INPUT))
             continue;
 
-        if (g_pDecorationPositioner->getWindowDecorationBox(deco.get()).containsPoint(coords))
+        if (Render::decorationPositioner()->getWindowDecorationBox(deco.get()).containsPoint(coords))
             return deco;
     }
 

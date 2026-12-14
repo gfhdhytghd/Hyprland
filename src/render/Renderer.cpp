@@ -13,10 +13,10 @@
 #include "../config/ConfigManager.hpp"
 #include "../pointer/cursor/CursorManager.hpp"
 #include "../pointer/PointerManager.hpp"
-#include "../managers/input/InputManager.hpp"
+#include "../input/InputManager.hpp"
 #include "../animation/AnimationManager.hpp"
-#include "../managers/fullscreen/FullscreenController.hpp"
-#include "../managers/screenshare/ScreenshareManager.hpp"
+#include "../fullscreen/FullscreenController.hpp"
+#include "../screenshare/ScreenshareManager.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../desktop/view/window/WindowEffectsController.hpp"
 #include "../desktop/view/window/WindowPresentation.hpp"
@@ -46,7 +46,7 @@
 #include "../output/OutputCommitCoordinator.hpp"
 #include "../output/MonitorWindowTransaction.hpp"
 #include "../state/MonitorState.hpp"
-#include "../state/WorkspaceState.hpp"
+#include "../state/workspace/State.hpp"
 #include "macros.hpp"
 #include "pass/TexPassElement.hpp"
 #include "pass/ClearPassElement.hpp"
@@ -89,22 +89,27 @@ using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Render;
 
+UP<IHyprRenderer>& Render::renderer() {
+    static UP<IHyprRenderer> p;
+    return p;
+}
+
 extern "C" {
 #include <xf86drm.h>
 }
 
 static int cursorTicker(void* data) {
-    g_pHyprRenderer->ensureCursorRenderingMode();
-    wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 500);
+    Render::renderer()->ensureCursorRenderingMode();
+    wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 500);
     return 0;
 }
 
 IHyprRenderer::IHyprRenderer() {
     m_globalTimer.reset();
 
-    if (g_pCompositor->m_aqBackend->hasSession()) {
+    if (Core::compositor()->m_aqBackend->hasSession()) {
         size_t drmDevices = 0;
-        for (auto const& dev : g_pCompositor->m_aqBackend->session->sessionDevices) {
+        for (auto const& dev : Core::compositor()->m_aqBackend->session->sessionDevices) {
             const auto DRMV = drmGetVersion(dev->fd);
             if (!DRMV)
                 continue;
@@ -126,7 +131,7 @@ IHyprRenderer::IHyprRenderer() {
     } else {
         LOG(Log::DEBUG, "Aq backend has no session, omitting full DRM node checks");
 
-        const auto DRMV = drmGetVersion(g_pCompositor->m_drm.fd);
+        const auto DRMV = drmGetVersion(Core::compositor()->m_drm.fd);
 
         if (DRMV) {
             std::string name = std::string{DRMV->name, DRMV->name_len};
@@ -160,19 +165,19 @@ IHyprRenderer::IHyprRenderer() {
     });
 
     m_listeners.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
-        if (!m_cursorHiddenConditions.hiddenOnKeyboard && m_cursorHiddenConditions.hiddenOnTouch == g_pInputManager->m_lastInputTouch &&
-            m_cursorHiddenConditions.hiddenOnTablet == g_pInputManager->m_lastInputTablet && !m_cursorHiddenConditions.hiddenOnTimeout)
+        if (!m_cursorHiddenConditions.hiddenOnKeyboard && m_cursorHiddenConditions.hiddenOnTouch == Input::mgr()->m_lastInputTouch &&
+            m_cursorHiddenConditions.hiddenOnTablet == Input::mgr()->m_lastInputTablet && !m_cursorHiddenConditions.hiddenOnTimeout)
             return;
 
         m_cursorHiddenConditions.hiddenOnKeyboard = false;
         m_cursorHiddenConditions.hiddenOnTimeout  = false;
-        m_cursorHiddenConditions.hiddenOnTouch    = g_pInputManager->m_lastInputTouch;
-        m_cursorHiddenConditions.hiddenOnTablet   = g_pInputManager->m_lastInputTablet;
+        m_cursorHiddenConditions.hiddenOnTouch    = Input::mgr()->m_lastInputTouch;
+        m_cursorHiddenConditions.hiddenOnTablet   = Input::mgr()->m_lastInputTablet;
         ensureCursorRenderingMode();
     });
 
     m_listeners.monitorFocused = Event::bus()->m_events.monitor.focused.listen([this](PHLMONITOR mon) {
-        g_pEventLoopManager->doLater([this]() {
+        EventLoop::mgr()->doLater([this]() {
             if (!ErrorOverlay::overlay()->active())
                 return;
             for (auto& m : State::monitorState()->monitors()) {
@@ -186,12 +191,12 @@ IHyprRenderer::IHyprRenderer() {
             addWindowToRenderUnfocused(window);
     });
 
-    m_cursorTicker = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, cursorTicker, nullptr);
+    m_cursorTicker = wl_event_loop_add_timer(Core::compositor()->m_wlEventLoop, cursorTicker, nullptr);
     wl_event_source_timer_update(m_cursorTicker, 500);
 
-    m_renderUnfocusedTimer = makeShared<CEventLoopTimer>(
+    m_renderUnfocusedTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
-        [this](SP<CEventLoopTimer> self, void* data) {
+        [this](SP<EventLoop::CEventLoopTimer> self, void* data) {
             static auto PFPS = CConfigValue<Config::INTEGER>("misc:render_unfocused_fps");
 
             if (m_renderUnfocused.empty())
@@ -224,7 +229,7 @@ IHyprRenderer::IHyprRenderer() {
         },
         nullptr);
 
-    g_pEventLoopManager->addTimer(m_renderUnfocusedTimer);
+    EventLoop::mgr()->addTimer(m_renderUnfocusedTimer);
 }
 
 IHyprRenderer::~IHyprRenderer() {
@@ -233,7 +238,7 @@ IHyprRenderer::~IHyprRenderer() {
 }
 
 WP<Render::GL::CHyprOpenGLImpl> IHyprRenderer::glBackend() {
-    return Render::GL::g_pHyprOpenGL;
+    return Render::GL::gl();
 }
 
 bool IHyprRenderer::shouldRenderWindow(PHLWINDOW pWindow, PHLMONITOR pMonitor) {
@@ -609,7 +614,7 @@ static bool popupInputAllowsRendering(WP<Desktop::View::CPopup> popup) {
     if (Fullscreen::controller()->getPresentedFullscreenWindow(WINDOW->presentation().workspace()) && !Fullscreen::controller()->isAllowedOverPresentedFullscreen(WINDOW))
         return false;
 
-    return g_pHyprRenderer->shouldRenderWindow(WINDOW);
+    return Render::renderer()->shouldRenderWindow(WINDOW);
 }
 
 static bool shouldRenderPopup(WP<Desktop::View::CPopup> popup, bool workspaceScene) {
@@ -1038,7 +1043,7 @@ void IHyprRenderer::renderLayer(CRenderContext& ctx, PHLLS pLayer, PHLMONITOR pM
         return;
 
     // skip rendering based on abovelock rule and make sure to not render abovelock layers twice
-    if ((pLayer->m_ruleApplicator->aboveLock().valueOrDefault() && !lockscreen && g_pSessionLockManager->isSessionLocked()) ||
+    if ((pLayer->m_ruleApplicator->aboveLock().valueOrDefault() && !lockscreen && SessionLock::mgr()->isSessionLocked()) ||
         (lockscreen && !pLayer->m_ruleApplicator->aboveLock().valueOrDefault()))
         return;
 
@@ -1167,7 +1172,7 @@ void IHyprRenderer::renderIMEPopup(CRenderContext& ctx, CInputPopup* pPopup, PHL
         &renderdata);
 }
 
-void IHyprRenderer::renderSessionLockSurface(CRenderContext& ctx, WP<SSessionLockSurface> pSurface, PHLMONITOR pMonitor, const Time::steady_tp& time) {
+void IHyprRenderer::renderSessionLockSurface(CRenderContext& ctx, WP<SessionLock::SSessionLockSurface> pSurface, PHLMONITOR pMonitor, const Time::steady_tp& time) {
     static auto                      PSESSIONLOCKXRAY = CConfigValue<Config::BOOL>("misc:session_lock_xray");
     static auto                      PSESSIONLOCKBLUR = CConfigValue<Config::BOOL>("misc:session_lock_blur");
 
@@ -1222,10 +1227,10 @@ void IHyprRenderer::renderAllClientsForWorkspace(CRenderContext& ctx, PHLMONITOR
     if (mode != eSceneMode::MONITOR && !pWorkspace)
         return;
 
-    if UNLIKELY (g_pSessionLockManager->isSessionLocked() && !*PSESSIONLOCKXRAY) {
+    if UNLIKELY (SessionLock::mgr()->isSessionLocked() && !*PSESSIONLOCKXRAY) {
         // We stop to render workspaces as soon as the lockscreen was sent the "locked" event.
         // In addition we make sure to stop rendering workspaces after misc:lockdead_screen_delay has passed.
-        if (g_pSessionLockManager->shallConsiderLockMissing() || g_pSessionLockManager->clientLocked())
+        if (SessionLock::mgr()->shallConsiderLockMissing() || SessionLock::mgr()->clientLocked())
             return;
     }
 
@@ -1397,7 +1402,7 @@ void IHyprRenderer::renderIME(CRenderContext& ctx, PHLMONITOR pMonitor, const Ti
     });
 
     // Render IME popups above everything
-    for (auto const& imep : g_pInputManager->m_relay.m_inputMethodPopups) {
+    for (auto const& imep : Input::mgr()->m_relay.m_inputMethodPopups) {
         if (imep->shouldBeRendered())
             renderIMEPopup(ctx, imep.get(), pMonitor, now);
     }
@@ -1470,7 +1475,7 @@ SP<ITexture> IHyprRenderer::getBackground(CRenderContext& ctx, PHLMONITOR pMonit
     }
 
     // clear the resource after we're done using it
-    g_pEventLoopManager->doLater([this] { m_backgroundResource.reset(); });
+    EventLoop::mgr()->doLater([this] { m_backgroundResource.reset(); });
 
     // set the animation to start for fading this background in nicely
     pMonitor->m_backgroundOpacity->setValueAndWarp(0.F);
@@ -1586,7 +1591,7 @@ void IHyprRenderer::requestBackgroundResource() {
         executor->signal();
     });
 
-    g_pAsyncResourceGatherer->enqueue(m_backgroundResource);
+    Render::asyncResourceGatherer()->enqueue(m_backgroundResource);
 }
 
 std::string IHyprRenderer::resolveAssetPath(const std::string& filename) {
@@ -1774,8 +1779,8 @@ SP<ITexture> IHyprRenderer::renderText(const std::string& text, CHyprColor col, 
 
 SP<ITexture> IHyprRenderer::renderText(Hyprgraphics::CTextResource::STextResourceData&& data) {
     auto res = makeAtomicShared<Hyprgraphics::CTextResource>(std::move(data));
-    g_pAsyncResourceGatherer->enqueue(res);
-    g_pAsyncResourceGatherer->await(res);
+    Render::asyncResourceGatherer()->enqueue(res);
+    Render::asyncResourceGatherer()->await(res);
 
     if (!res->m_asset.cairoSurface)
         return nullptr;
@@ -1799,7 +1804,7 @@ void IHyprRenderer::ensureLockTexturesRendered(bool load) {
         m_lockDead2Texture = loadAsset("lockdead2.png");
         m_lockDead3Texture = loadAsset("lockdead.png");
 
-        const auto VT = g_pCompositor->getVTNr();
+        const auto VT = Core::compositor()->getVTNr();
 
         m_lockTtyTextTexture = renderText(std::format("Running on tty {}", VT.has_value() ? std::to_string(*VT) : "unknown"), CHyprColor{0.9F, 0.9F, 0.9F, 0.7F}, 20, true);
     } else {
@@ -1813,18 +1818,18 @@ void IHyprRenderer::ensureLockTexturesRendered(bool load) {
 void IHyprRenderer::renderLockscreen(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, const CBox& geometry) {
     TRACY_GPU_ZONE("RenderLockscreen");
 
-    const bool LOCKED = g_pSessionLockManager->isSessionLocked();
+    const bool LOCKED = SessionLock::mgr()->isSessionLocked();
     if (!LOCKED) {
         ensureLockTexturesRendered(false);
         return;
     }
 
-    const bool RENDERPRIMER = g_pSessionLockManager->shallConsiderLockMissing() || g_pSessionLockManager->clientLocked();
+    const bool RENDERPRIMER = SessionLock::mgr()->shallConsiderLockMissing() || SessionLock::mgr()->clientLocked();
     if (RENDERPRIMER)
         renderSessionLockPrimer(ctx, pMonitor);
 
-    const auto PSLS              = g_pSessionLockManager->getSessionLockSurfaceForMonitor(pMonitor->m_id);
-    const bool RENDERLOCKMISSING = PSLS.expired() && g_pSessionLockManager->shallConsiderLockMissing();
+    const auto PSLS              = SessionLock::mgr()->getSessionLockSurfaceForMonitor(pMonitor->m_id);
+    const bool RENDERLOCKMISSING = PSLS.expired() && SessionLock::mgr()->shallConsiderLockMissing();
 
     ensureLockTexturesRendered(RENDERLOCKMISSING);
 
@@ -1832,7 +1837,7 @@ void IHyprRenderer::renderLockscreen(CRenderContext& ctx, PHLMONITOR pMonitor, c
         renderSessionLockMissing(ctx, pMonitor);
     else if (PSLS) {
         renderSessionLockSurface(ctx, PSLS, pMonitor, now);
-        g_pSessionLockManager->onLockscreenRenderedOnMonitor(pMonitor->m_id);
+        SessionLock::mgr()->onLockscreenRenderedOnMonitor(pMonitor->m_id);
 
         // render layers and then their popups for abovelock rule
         for (auto const& lsl : pMonitor->m_layerSurfaceLayers) {
@@ -1861,16 +1866,16 @@ void IHyprRenderer::renderSessionLockPrimer(CRenderContext& ctx, PHLMONITOR pMon
 }
 
 void IHyprRenderer::renderSessionLockMissing(CRenderContext& ctx, PHLMONITOR pMonitor) {
-    if (g_pCompositor->m_startLocked && !g_pCompositor->m_startLockedCommand.empty())
+    if (Core::compositor()->m_startLocked && !Core::compositor()->m_startLockedCommand.empty())
         return;
 
-    const bool ANY_PRESENT = g_pSessionLockManager->anySessionLockSurfacesPresent();
+    const bool ANY_PRESENT = SessionLock::mgr()->anySessionLockSurfacesPresent();
 
     // ANY_PRESENT: render image2, without instructions. Lock still "alive", unless texture dead
     // else: render image, with instructions. Lock is gone.
     CBox                         monbox = {{}, pMonitor->m_transformedSize};
     CTexPassElement::SRenderData data;
-    if (g_pCompositor->m_startLocked && g_pCompositor->m_startLockedCommand.empty())
+    if (Core::compositor()->m_startLocked && Core::compositor()->m_startLockedCommand.empty())
         data.tex = m_lockDead3Texture;
     else
         data.tex = (ANY_PRESENT) ? m_lockDead2Texture : m_lockDeadTexture;
@@ -2257,7 +2262,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     if (*PDEBUGOVERLAY == 1)
         renderStart = std::chrono::steady_clock::now();
 
-    if (!g_pCompositor->m_sessionActive)
+    if (!Core::compositor()->m_sessionActive)
         return;
 
     Event::bus()->m_events.render.preChecks.emit(pMonitor);
@@ -2924,7 +2929,7 @@ void IHyprRenderer::arrangeLayersForMonitor(const MONITORID& monitor) {
     // damage the monitor if can
     damageMonitor(PMONITOR);
 
-    g_layoutManager->invalidateMonitorGeometries(PMONITOR);
+    Layout::mgr()->invalidateMonitorGeometries(PMONITOR);
 }
 
 void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, double y, double scale) {
@@ -3154,7 +3159,7 @@ void IHyprRenderer::ensureCursorRenderingMode() {
         m_cursorHiddenConditions.hiddenOnKeyboard = false;
 
     if (*PCURSORTIMEOUT > 0)
-        m_cursorHiddenConditions.hiddenOnTimeout = *PCURSORTIMEOUT < g_pInputManager->m_lastCursorMovement.getSeconds();
+        m_cursorHiddenConditions.hiddenOnTimeout = *PCURSORTIMEOUT < Input::mgr()->m_lastCursorMovement.getSeconds();
 
     m_cursorHiddenByCondition =
         m_cursorHiddenConditions.hiddenOnTimeout || m_cursorHiddenConditions.hiddenOnTouch || m_cursorHiddenConditions.hiddenOnTablet || m_cursorHiddenConditions.hiddenOnKeyboard;
@@ -3221,14 +3226,14 @@ std::tuple<float, float, float> IHyprRenderer::getRenderTimes(PHLMONITOR pMonito
 
 static int handleCrashLoop(void* data) {
 
-    Notification::overlay()->addNotification(std::format("Hyprland will crash in {}s.", 10 - sc<int>(g_pHyprRenderer->m_crashingDistort * 2.f)), CHyprColor(0), 5000, ICON_INFO);
+    Notification::overlay()->addNotification(std::format("Hyprland will crash in {}s.", 10 - sc<int>(Render::renderer()->m_crashingDistort * 2.f)), CHyprColor(0), 5000, ICON_INFO);
 
-    g_pHyprRenderer->m_crashingDistort += 0.5f;
+    Render::renderer()->m_crashingDistort += 0.5f;
 
-    if (g_pHyprRenderer->m_crashingDistort >= 5.5f)
+    if (Render::renderer()->m_crashingDistort >= 5.5f)
         raise(SIGABRT);
 
-    wl_event_source_timer_update(g_pHyprRenderer->m_crashingLoop, 1000);
+    wl_event_source_timer_update(Render::renderer()->m_crashingLoop, 1000);
 
     return 1;
 }
@@ -3236,7 +3241,7 @@ static int handleCrashLoop(void* data) {
 void IHyprRenderer::initiateManualCrash() {
     Notification::overlay()->addNotification("Manual crash initiated. Farewell...", CHyprColor(0), 5000, ICON_INFO);
 
-    m_crashingLoop = wl_event_loop_add_timer(g_pCompositor->m_wlEventLoop, handleCrashLoop, nullptr);
+    m_crashingLoop = wl_event_loop_add_timer(Core::compositor()->m_wlEventLoop, handleCrashLoop, nullptr);
     wl_event_source_timer_update(m_crashingLoop, 1000);
 
     m_crashingInProgress = true;
@@ -3308,7 +3313,7 @@ void IHyprRenderer::addWindowToRenderUnfocused(PHLWINDOW window) {
 static DRMFormat snapshotFormat(PHLMONITOR monitor) {
     // Snapshots keep the work buffer encoding and need alpha for the fade. A 10 bit work format has only 2 bits of alpha,
     // so it is kept as FP16, which also reproduces every 10 bit code value, rather than reduced to 8 bits.
-    if (monitor->useFP16() || (monitor->m_enabled10bit && g_pHyprRenderer->fp16Supported()))
+    if (monitor->useFP16() || (monitor->m_enabled10bit && Render::renderer()->fp16Supported()))
         return DRM_FORMAT_ABGR16161616F;
     return DRM_FORMAT_ABGR8888;
 }
@@ -3645,7 +3650,7 @@ SP<ITexture> IHyprRenderer::renderSplash(const std::function<SP<ITexture>(const 
 
     cairo_set_source_rgba(CAIRO, COLOR.r, COLOR.g, COLOR.b, COLOR.a);
     int textW = 0, textH = 0;
-    pango_layout_set_text(layoutText, g_pCompositor->m_currentSplash.c_str(), -1);
+    pango_layout_set_text(layoutText, Core::compositor()->m_currentSplash.c_str(), -1);
     pango_layout_get_size(layoutText, &textW, &textH);
     textW = std::ceil((float)textW / PANGO_SCALE + fontSize / 10.f);
     textH = std::ceil((float)textH / PANGO_SCALE + fontSize / 10.f);

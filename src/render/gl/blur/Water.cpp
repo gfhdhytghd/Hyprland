@@ -11,7 +11,7 @@
 #include "../../../desktop/state/ViewState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../event/EventBus.hpp"
-#include "../../../managers/input/InputManager.hpp"
+#include "../../../input/InputManager.hpp"
 #include "../../../pointer/PointerManager.hpp"
 #include "../../../state/MonitorState.hpp"
 
@@ -224,7 +224,7 @@ void CWaterBlurMaterial::addImpulse() {
         std::ceil(reach * 2.F),
     });
 
-    const auto position = g_pInputManager->getMouseCoordsInternal();
+    const auto position = Input::mgr()->getMouseCoordsInternal();
     const auto window   = Desktop::viewState()->hitTest().windowAt(position, Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING);
     if (!window)
         return;
@@ -275,11 +275,11 @@ void CWaterBlurMaterial::updateState(CRenderContext& ctx, SState& state, const C
 void CWaterBlurMaterial::resetState(SState& state, const Vector2D& simulationSize) {
     for (auto& buffer : state.buffers) {
         if (!buffer)
-            buffer = dynamicPointerCast<CGLFramebuffer>(g_pHyprRenderer->createFB("Water simulation"));
+            buffer = dynamicPointerCast<CGLFramebuffer>(Render::renderer()->createFB("Water simulation"));
 
         buffer->alloc(sc<int>(simulationSize.x), sc<int>(simulationSize.y), DRM_FORMAT_ARGB8888);
         buffer->bind();
-        g_pHyprRenderer->disableScissor();
+        Render::renderer()->disableScissor();
         glClearColor(0.5F, 0.5F, 0.F, 1.F);
         glClear(GL_COLOR_BUFFER_BIT);
     }
@@ -297,8 +297,8 @@ void CWaterBlurMaterial::drawStateStep(CRenderContext& ctx, SState& state, float
     const auto  source = state.buffers[state.currentBuffer];
     const auto  target = state.buffers[1 - state.currentBuffer];
     target->bind();
-    g_pHyprRenderer->setViewport(0, 0, sc<int>(state.simulationSize.x), sc<int>(state.simulationSize.y));
-    g_pHyprRenderer->disableScissor();
+    Render::renderer()->setViewport(0, 0, sc<int>(state.simulationSize.x), sc<int>(state.simulationSize.y));
+    Render::renderer()->disableScissor();
 
     glActiveTexture(GL_TEXTURE0);
     const auto texture = source->getTexture();
@@ -307,7 +307,7 @@ void CWaterBlurMaterial::drawStateStep(CRenderContext& ctx, SState& state, float
     texture->setTexParameter(GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
     const auto monitor = ctx.m_data.pMonitor;
-    const auto matrix  = g_pHyprRenderer->projectBoxToTarget(ctx, {0, 0, monitor->m_transformedSize.x, monitor->m_transformedSize.y});
+    const auto matrix  = Render::renderer()->projectBoxToTarget(ctx, {0, 0, monitor->m_transformedSize.x, monitor->m_transformedSize.y});
     const auto shader  = m_impl.useShader(m_impl.getShaderVariant(SH_FRAG_WATERSTEP));
     if (!shader)
         return;
@@ -326,9 +326,9 @@ void CWaterBlurMaterial::drawStateStep(CRenderContext& ctx, SState& state, float
     if (!impulses.empty())
         shader->setUniform4fv(SHADER_WATER_IMPULSES, sc<GLsizei>(impulses.size() / 4), impulses);
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 
     state.impulses.clear();
     state.currentBuffer = 1 - state.currentBuffer;

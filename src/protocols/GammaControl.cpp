@@ -134,7 +134,7 @@ void CGammaControl::applyToMonitor() {
         return;
     }
 
-    g_pHyprRenderer->damageMonitor(m_monitor.lock());
+    Render::renderer()->damageMonitor(m_monitor.lock());
 }
 
 PHLMONITOR CGammaControl::getMonitor() {

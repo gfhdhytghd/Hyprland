@@ -26,6 +26,7 @@
 #include "../Compositor.hpp"
 #include "../pointer/cursor/CursorManager.hpp"
 using namespace Hyprutils::OS;
+using namespace XWayland;
 
 // Constants
 constexpr int          SOCKET_DIR_PERMISSIONS = 0755;
@@ -177,12 +178,12 @@ static bool openSockets(std::array<CFileDescriptor, 2>& sockets, int display) {
 }
 
 static void startServer(void* data) {
-    if (!g_pXWayland->m_server->start())
+    if (!XWayland::xwayland()->m_server->start())
         LOG(Log::ERR, "The XWayland server could not start! XWayland will not work...");
 }
 
 static int xwaylandReady(int fd, uint32_t mask, void* data) {
-    return g_pXWayland->m_server->ready(fd, mask);
+    return XWayland::xwayland()->m_server->ready(fd, mask);
 }
 
 static bool safeRemove(const std::string& path) {
@@ -323,7 +324,7 @@ bool CXWaylandServer::create() {
 
     // TODO: lazy mode
 
-    m_idleSource = wl_event_loop_add_idle(g_pCompositor->m_wlEventLoop, ::startServer, nullptr);
+    m_idleSource = wl_event_loop_add_idle(Core::compositor()->m_wlEventLoop, ::startServer, nullptr);
 
     return true;
 }
@@ -382,7 +383,7 @@ bool CXWaylandServer::start() {
         return false;
     }
 
-    m_xwaylandClient = wl_client_create(g_pCompositor->m_wlDisplay, m_waylandFDs[0].get());
+    m_xwaylandClient = wl_client_create(Core::compositor()->m_wlDisplay, m_waylandFDs[0].get());
     if (!m_xwaylandClient) {
         LOG(Log::ERR, "wl_client_create failed");
         die();
@@ -406,7 +407,7 @@ bool CXWaylandServer::start() {
         return false;
     }
 
-    m_pipeSource = wl_event_loop_add_fd(g_pCompositor->m_wlEventLoop, notifyFds[0].get(), WL_EVENT_READABLE, ::xwaylandReady, nullptr);
+    m_pipeSource = wl_event_loop_add_fd(Core::compositor()->m_wlEventLoop, notifyFds[0].get(), WL_EVENT_READABLE, ::xwaylandReady, nullptr);
     m_pipeFd     = std::move(notifyFds[0]);
 
     auto serverPID = fork();
@@ -441,7 +442,7 @@ int CXWaylandServer::ready(int fd, uint32_t mask) {
     // if we don't have readable here, it failed
     if (!(mask & WL_EVENT_READABLE)) {
         LOG(Log::ERR, "Xwayland: startup failed, not setting up xwm");
-        g_pXWayland->m_server.reset();
+        XWayland::xwayland()->m_server.reset();
         return 1;
     }
 
@@ -452,8 +453,8 @@ int CXWaylandServer::ready(int fd, uint32_t mask) {
     m_pipeSource = nullptr;
 
     // start the wm
-    if (!g_pXWayland->m_wm)
-        g_pXWayland->m_wm = makeUnique<CXWM>();
+    if (!XWayland::xwayland()->m_wm)
+        XWayland::xwayland()->m_wm = makeUnique<CXWM>();
 
     Pointer::Cursor::mgr()->setXWaylandCursor();
 

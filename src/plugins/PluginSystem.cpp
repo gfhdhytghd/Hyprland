@@ -7,14 +7,21 @@
 #include "../desktop/rule/layerRule/LayerRuleEffectContainer.hpp"
 #include "../desktop/rule/windowRule/WindowRuleEffectContainer.hpp"
 #include "../event/EventBus.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
-#include "../managers/permissions/DynamicPermissionManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
+#include "../permissions/DynamicPermissionManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "../i18n/Engine.hpp"
 
+using namespace Plugins;
+
+UP<CPluginSystem>& Plugins::system() {
+    static UP<CPluginSystem> p;
+    return p;
+}
+
 CPluginSystem::CPluginSystem() {
-    g_pFunctionHookSystem = makeUnique<CHookSystem>();
+    Plugins::hookSystem() = makeUnique<CHookSystem>();
 }
 
 SP<CPromise<CPlugin*>> CPluginSystem::loadPlugin(const std::string& path, eSpecialPidTypes pidType, pid_t requesterPid) {
@@ -22,11 +29,11 @@ SP<CPromise<CPlugin*>> CPluginSystem::loadPlugin(const std::string& path, eSpeci
     const auto pid = requesterPid;
 
     return CPromise<CPlugin*>::make([path, pid, pidType, this](SP<CPromiseResolver<CPlugin*>> resolver) {
-        const auto PERM = g_pDynamicPermissionManager->clientPermissionModeWithString(pidType != SPECIAL_PID_TYPE_NONE ? pidType : pid, path, PERMISSION_TYPE_PLUGIN);
+        const auto PERM = Permissions::mgr()->clientPermissionModeWithString(pidType != SPECIAL_PID_TYPE_NONE ? pidType : pid, path, PERMISSION_TYPE_PLUGIN);
         if (PERM == PERMISSION_RULE_ALLOW_MODE_PENDING) {
             LOG(Log::DEBUG, "CPluginSystem: Waiting for user confirmation to load {}", path);
 
-            auto promise = g_pDynamicPermissionManager->promiseFor(pid, path, PERMISSION_TYPE_PLUGIN);
+            auto promise = Permissions::mgr()->promiseFor(pid, path, PERMISSION_TYPE_PLUGIN);
             if (!promise) { // already awaiting or something?
                 resolver->reject("Failed to get a promise for permission");
                 return;
@@ -132,7 +139,7 @@ std::expected<CPlugin*, std::string> CPluginSystem::loadPluginInternal(const std
     PLUGIN->m_version     = PLUGINDATA.version;
     PLUGIN->m_name        = PLUGINDATA.name;
 
-    g_pEventLoopManager->doLater([] { Config::mgr()->reload(); });
+    EventLoop::mgr()->doLater([] { Config::mgr()->reload(); });
 
     LOG(Log::DEBUG, R"( [PluginSystem] Plugin {} loaded. Handle: {:x}, path: "{}", author: "{}", description: "{}", version: "{}")", PLUGINDATA.name, rc<uintptr_t>(MODULE), path,
         PLUGINDATA.author, PLUGINDATA.description, PLUGINDATA.version);
@@ -171,7 +178,7 @@ void CPluginSystem::unloadPlugin(const CPlugin* plugin, bool eject) {
         Desktop::Rule::layerEffects()->unregisterEffect(e);
     }
 
-    g_pFunctionHookSystem->removeAllHooksFrom(plugin->m_handle);
+    Plugins::hookSystem()->removeAllHooksFrom(plugin->m_handle);
 
     const auto rd = plugin->m_registeredDecorations;
     for (auto const& d : rd)
@@ -208,7 +215,7 @@ void CPluginSystem::unloadPlugin(const CPlugin* plugin, bool eject) {
     LOG(Log::DEBUG, " [PluginSystem] Plugin {} unloaded.", PLNAME);
 
     // reload config to fix some stuf like e.g. unloadedPluginVars
-    g_pEventLoopManager->doLater([] { Config::mgr()->reload(); });
+    EventLoop::mgr()->doLater([] { Config::mgr()->reload(); });
 }
 
 void CPluginSystem::unloadAllPlugins() {

@@ -17,7 +17,7 @@
 #include "../../layout/LayoutManager.hpp"
 #include "../../layout/space/Space.hpp"
 #include "../../ipc/s2/S2.hpp"
-#include "../../managers/fullscreen/FullscreenController.hpp"
+#include "../../fullscreen/FullscreenController.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../animation/WorkspaceAnimationController.hpp"
@@ -203,11 +203,11 @@ void CPlacementController::swapActiveWorkspaces(PHLMONITOR pMonitorA, PHLMONITOR
     pMonitorA->m_activeWorkspace = PWORKSPACEB;
     pMonitorB->m_activeWorkspace = PWORKSPACEA;
 
-    g_layoutManager->recalculateMonitor(pMonitorA);
-    g_layoutManager->recalculateMonitor(pMonitorB);
+    Layout::mgr()->recalculateMonitor(pMonitorA);
+    Layout::mgr()->recalculateMonitor(pMonitorB);
 
-    g_pHyprRenderer->damageMonitor(pMonitorB);
-    g_pHyprRenderer->damageMonitor(pMonitorA);
+    Render::renderer()->damageMonitor(pMonitorB);
+    Render::renderer()->damageMonitor(pMonitorA);
 
     Animation::Workspace::setFullscreenFadeAnimation(
         PWORKSPACEB, Fullscreen::controller()->hasFullscreen(PWORKSPACEB) ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
@@ -218,7 +218,7 @@ void CPlacementController::swapActiveWorkspaces(PHLMONITOR pMonitorA, PHLMONITOR
         const auto LASTWIN = pMonitorA->m_id == Desktop::focusState()->monitor()->m_id ? PWORKSPACEB->getLastFocusedWindow() : PWORKSPACEA->getLastFocusedWindow();
         Desktop::focusState()->fullWindowFocus(
             LASTWIN ? LASTWIN :
-                      (Desktop::viewState()->hitTest().windowAt(g_pInputManager->getMouseCoordsInternal(),
+                      (Desktop::viewState()->hitTest().windowAt(Input::mgr()->getMouseCoordsInternal(),
                                                                 Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS | Desktop::View::ALLOW_FLOATING)),
             Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
 
@@ -357,8 +357,8 @@ void CPlacementController::moveWorkspaceToMonitor(PHLWORKSPACE pWorkspace, PHLMO
 
         pWorkspace->m_events.activeChanged.emit();
 
-        g_layoutManager->recalculateMonitor(pMonitor);
-        g_pHyprRenderer->damageMonitor(pMonitor);
+        Layout::mgr()->recalculateMonitor(pMonitor);
+        Render::renderer()->damageMonitor(pMonitor);
 
         Animation::Workspace::startAnimation(pWorkspace, Animation::Workspace::ANIMATION_TYPE_IN, true, true);
         pWorkspace->setVisible(true);
@@ -366,12 +366,12 @@ void CPlacementController::moveWorkspaceToMonitor(PHLWORKSPACE pWorkspace, PHLMO
         if (!noWarpCursor)
             Pointer::mgr()->warpTo(pMonitor->m_position + pMonitor->m_transformedSize / 2.F);
 
-        g_pInputManager->sendMotionEventsToFocused();
+        Input::mgr()->sendMotionEventsToFocused();
     }
 
     // finalize
     if (POLDMON) {
-        g_layoutManager->recalculateMonitor(POLDMON);
+        Layout::mgr()->recalculateMonitor(POLDMON);
         if (POLDMON->m_activeWorkspace)
             Animation::Workspace::setFullscreenFadeAnimation(POLDMON->m_activeWorkspace,
                                                              Fullscreen::controller()->hasFullscreen(POLDMON->m_activeWorkspace) ? Animation::Workspace::ANIMATION_TYPE_IN :

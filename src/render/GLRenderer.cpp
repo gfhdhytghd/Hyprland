@@ -49,7 +49,7 @@ extern "C" {
 
 CHyprGLRenderer::CHyprGLRenderer() : IHyprRenderer(), m_elementRenderer(makeUnique<CGLElementRenderer>()) {
     // KMS can be display-only; classify the active GL renderer instead of the DRM driver.
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     if (const auto* renderer = rc<const char*>(glGetString(GL_RENDERER))) {
         const std::string_view name{renderer};
         m_software = StringUtils::containsCaseInsensitive(name, "llvmpipe") || StringUtils::containsCaseInsensitive(name, "softpipe") ||
@@ -63,7 +63,7 @@ CHyprGLRenderer::CHyprGLRenderer() : IHyprRenderer(), m_elementRenderer(makeUniq
 CHyprGLRenderer::~CHyprGLRenderer() {
     // The renderer is destroyed before OpenGL. Complete even submissions whose
     // readable callbacks will only be discarded during event-loop teardown.
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     glFinish();
     m_context.m_usedAsyncBuffers.clear();
     m_pendingBufferUses.clear();
@@ -74,7 +74,7 @@ IHyprRenderer::eType CHyprGLRenderer::type() {
 }
 
 void CHyprGLRenderer::initRender() {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 }
 
 bool CHyprGLRenderer::initRenderBuffer(CRenderContext& ctx, SP<Aquamarine::IBuffer> buffer, uint32_t fmt) {
@@ -94,9 +94,9 @@ bool CHyprGLRenderer::beginFullFakeRenderInternal(CRenderContext& ctx, PHLMONITO
     RASSERT(fb, "Cannot render FULL_FAKE without a provided fb!");
     bindFB(ctx, fb);
     if (simple)
-        g_pHyprOpenGL->beginSimple(ctx, pMonitor, damage, nullptr, fb);
+        Render::GL::gl()->beginSimple(ctx, pMonitor, damage, nullptr, fb);
     else
-        return g_pHyprOpenGL->begin(ctx, pMonitor, damage, fb);
+        return Render::GL::gl()->begin(ctx, pMonitor, damage, fb);
     return true;
 }
 
@@ -105,9 +105,9 @@ bool CHyprGLRenderer::beginRenderInternal(CRenderContext& ctx, PHLMONITOR pMonit
     ctx.m_currentRenderbuffer->bind();
     ctx.m_data.currentFB = ctx.m_currentRenderbuffer->getFB();
     if (simple)
-        g_pHyprOpenGL->beginSimple(ctx, pMonitor, damage, ctx.m_currentRenderbuffer);
+        Render::GL::gl()->beginSimple(ctx, pMonitor, damage, ctx.m_currentRenderbuffer);
     else
-        return g_pHyprOpenGL->begin(ctx, pMonitor, damage);
+        return Render::GL::gl()->begin(ctx, pMonitor, damage);
 
     return true;
 }
@@ -130,7 +130,7 @@ SRenderResult CHyprGLRenderer::endRender(const std::function<void()>& renderingD
     m_context.m_data.damage = m_context.m_pass.render(m_context, m_context.m_data.damage);
 
     if (mode != RENDER_MODE_TO_BUFFER_READ_ONLY)
-        g_pHyprOpenGL->end(m_context);
+        Render::GL::gl()->end(m_context);
 
     SRenderResult result{
         .finalDamage = m_context.m_data.damage,
@@ -235,11 +235,11 @@ void CHyprGLRenderer::abortRender() {
 }
 
 void CHyprGLRenderer::renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off) {
-    g_pHyprOpenGL->renderOffToMain(ctx, off);
+    Render::GL::gl()->renderOffToMain(ctx, off);
 }
 
 SP<IRenderbuffer> CHyprGLRenderer::getOrCreateRenderbufferInternal(SP<Aquamarine::IBuffer> buffer, uint32_t fmt) {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     return makeShared<CGLRenderbuffer>(buffer, fmt);
 }
 
@@ -249,10 +249,10 @@ UP<ISyncFDManager> CHyprGLRenderer::createSyncFDManager() {
 
 SP<ITexture> CHyprGLRenderer::createStencilTexture(const int width, const int height) {
     // only blur uses the stencil, and GLES2 has no DEPTH24_STENCIL8 textures
-    if (g_pHyprOpenGL->isLegacy())
+    if (Render::GL::gl()->isLegacy())
         return nullptr;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     auto tex = makeShared<CGLTexture>();
     tex->allocate({width, height});
 
@@ -260,32 +260,32 @@ SP<ITexture> CHyprGLRenderer::createStencilTexture(const int width, const int he
 }
 
 SP<ITexture> CHyprGLRenderer::createTexture(bool opaque) {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     return makeShared<CGLTexture>(opaque);
 }
 
 SP<ITexture> CHyprGLRenderer::createTexture(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size, bool keepDataCopy, bool opaque) {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     return makeShared<CGLTexture>(drmFormat, pixels, stride, size, keepDataCopy, opaque);
 }
 
 SP<ITexture> CHyprGLRenderer::createTexture(const Aquamarine::SDMABUFAttrs& attrs, bool opaque, const NColorManagement::SColorRepresentation& representation) {
-    g_pHyprOpenGL->makeEGLCurrent();
-    const auto image = g_pHyprOpenGL->createEGLImage(attrs, representation);
+    Render::GL::gl()->makeEGLCurrent();
+    const auto image = Render::GL::gl()->createEGLImage(attrs, representation);
     if (!image)
         return nullptr;
     return makeShared<CGLTexture>(attrs, image, opaque);
 }
 
 SP<ITexture> CHyprGLRenderer::createTexture(const int width, const int height, unsigned char* const data) {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     SP<ITexture> tex = makeShared<CGLTexture>();
 
     tex->allocate({width, height}, DRM_FORMAT_ARGB8888); // FIXME assume DRM_FORMAT_ARGB8888
 
     tex->m_size = {width, height};
     // copy the data to an OpenGL texture we have, GLES2 has no swizzles but takes BGRA directly
-    const bool  LEGACY   = g_pHyprOpenGL->isLegacy();
+    const bool  LEGACY   = Render::GL::gl()->isLegacy();
     const GLint glFormat = LEGACY ? GL_BGRA_EXT : GL_RGBA;
     const GLint glType   = GL_UNSIGNED_BYTE;
 
@@ -304,7 +304,7 @@ SP<ITexture> CHyprGLRenderer::createTexture(const int width, const int height, u
 }
 
 SP<ITexture> CHyprGLRenderer::createTexture(cairo_surface_t* cairo) {
-    if (g_pHyprOpenGL->isLegacy() && cairo_image_surface_get_format(cairo) == CAIRO_FORMAT_RGB96F) {
+    if (Render::GL::gl()->isLegacy() && cairo_image_surface_get_format(cairo) == CAIRO_FORMAT_RGB96F) {
         const auto SURFACE = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(cairo), cairo_image_surface_get_height(cairo));
         const auto CONTEXT = cairo_create(SURFACE);
         cairo_set_source_surface(CONTEXT, cairo, 0, 0);
@@ -315,13 +315,13 @@ SP<ITexture> CHyprGLRenderer::createTexture(cairo_surface_t* cairo) {
         return texture;
     }
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     const auto CAIROFORMAT = cairo_image_surface_get_format(cairo);
     auto       tex         = makeShared<CGLTexture>();
 
     tex->allocate({cairo_image_surface_get_width(cairo), cairo_image_surface_get_height(cairo)});
 
-    const bool  BGRA      = g_pHyprOpenGL->isLegacy() && CAIROFORMAT != CAIRO_FORMAT_RGB96F; // GLES2 has no swizzles
+    const bool  BGRA      = Render::GL::gl()->isLegacy() && CAIROFORMAT != CAIRO_FORMAT_RGB96F; // GLES2 has no swizzles
     const GLint glIFormat = CAIROFORMAT == CAIRO_FORMAT_RGB96F ? GL_RGB32F : (BGRA ? GL_BGRA_EXT : GL_RGBA);
     const GLint glFormat  = CAIROFORMAT == CAIRO_FORMAT_RGB96F ? GL_RGB : (BGRA ? GL_BGRA_EXT : GL_RGBA);
     const GLint glType    = CAIROFORMAT == CAIRO_FORMAT_RGB96F ? GL_FLOAT : GL_UNSIGNED_BYTE;
@@ -346,59 +346,59 @@ SP<ITexture> CHyprGLRenderer::createTexture(cairo_surface_t* cairo) {
 
 SP<ITexture> CHyprGLRenderer::createTexture(std::span<const float> lut3D, size_t N) {
     // no 3D textures on GLES2, ICC profiles are unsupported there
-    if (g_pHyprOpenGL->isLegacy())
+    if (Render::GL::gl()->isLegacy())
         return nullptr;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     return makeShared<CGLTexture>(lut3D, N);
 }
 
 bool CHyprGLRenderer::explicitSyncSupported() {
-    return g_pHyprOpenGL->explicitSyncSupported();
+    return Render::GL::gl()->explicitSyncSupported();
 }
 
 bool CHyprGLRenderer::fp16Supported() {
-    return g_pHyprOpenGL->fp16Supported();
+    return Render::GL::gl()->fp16Supported();
 }
 
 std::vector<SDRMFormat> CHyprGLRenderer::getDRMFormats() {
-    return g_pHyprOpenGL->getDRMFormats();
+    return Render::GL::gl()->getDRMFormats();
 }
 
 std::vector<uint64_t> CHyprGLRenderer::getDRMFormatModifiers(DRMFormat format) {
-    return g_pHyprOpenGL->getDRMFormatModifiers(format);
+    return Render::GL::gl()->getDRMFormatModifiers(format);
 }
 
 SP<IFramebuffer> CHyprGLRenderer::createFB(const std::string& name) {
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     return makeShared<CGLFramebuffer>(name);
 }
 
 void CHyprGLRenderer::disableScissor() {
-    g_pHyprOpenGL->disableScissor();
+    Render::GL::gl()->disableScissor();
 }
 
 void CHyprGLRenderer::blend(bool enabled) {
-    g_pHyprOpenGL->blend(enabled);
+    Render::GL::gl()->blend(enabled);
 }
 
 void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a,
                                  const Render::SWindowRenderPresentation& presentation) {
-    g_pHyprOpenGL->renderRoundedShadow(ctx, box, round, roundingPower, range, color, a, presentation);
+    Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, range, color, a, presentation);
 }
 
 void CHyprGLRenderer::drawShadow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
                                  const Config::CGradientValueData& grad2, float lerp, float a, const Render::SWindowRenderPresentation& presentation) {
-    g_pHyprOpenGL->renderRoundedShadow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, a, presentation);
+    Render::GL::gl()->renderRoundedShadow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, a, presentation);
 }
 
 void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& color, float a) {
-    g_pHyprOpenGL->renderInnerGlow(ctx, box, round, roundingPower, range, color, 0, a);
+    Render::GL::gl()->renderInnerGlow(ctx, box, round, roundingPower, range, color, 0, a);
 }
 
 void CHyprGLRenderer::drawGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad1,
                                const Config::CGradientValueData& grad2, float lerp, float a) {
-    g_pHyprOpenGL->renderInnerGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, 0, a);
+    Render::GL::gl()->renderInnerGlow(ctx, box, round, roundingPower, range, grad1, grad2, lerp, 0, a);
 }
 
 SP<IFramebuffer> CHyprGLRenderer::blurFramebuffer(CRenderContext& ctx, SP<IFramebuffer> source, float strength, const CRegion& originalDamage, const SBlurContext& context) {
@@ -410,7 +410,7 @@ void CHyprGLRenderer::refreshBlurProvider() {
     static auto PBLURTYPE = CConfigValue<Config::INTEGER>("decoration:blur:variant");
 
     auto        type = sc<eBlurType>(*PBLURTYPE);
-    if (g_pHyprOpenGL->isLegacy() && type != eBlurType::BLUR_DUAL_KAWASE) {
+    if (Render::GL::gl()->isLegacy() && type != eBlurType::BLUR_DUAL_KAWASE) {
         static bool warned = false;
         if (!warned) {
             warned = true;
@@ -422,7 +422,7 @@ void CHyprGLRenderer::refreshBlurProvider() {
     if (m_blur && m_blur->type() == type)
         return;
 
-    m_blur = createBlurProvider(type, *g_pHyprOpenGL);
+    m_blur = createBlurProvider(type, *Render::GL::gl());
 }
 
 void CHyprGLRenderer::expandBlurDamage(CRegion& damage, float multiplier) const {
@@ -506,16 +506,16 @@ void CHyprGLRenderer::preRender(PHLMONITOR pMonitor) {
     if (!hasWindows)
         return;
 
-    g_pHyprRenderer->damageMonitor(pMonitor);
+    Render::renderer()->damageMonitor(pMonitor);
     pMonitor->m_blurFBShouldRender = true;
 }
 
 void CHyprGLRenderer::setViewport(int x, int y, int width, int height) {
-    g_pHyprOpenGL->setViewport(x, y, width, height);
+    Render::GL::gl()->setViewport(x, y, width, height);
 }
 
 bool CHyprGLRenderer::reloadShaders(const std::string& path) {
-    return g_pHyprOpenGL->initShaders(path);
+    return Render::GL::gl()->initShaders(path);
 }
 
 SP<ITexture> CHyprGLRenderer::getBlurTexture(PHLMONITORREF pMonitor) {
@@ -523,10 +523,10 @@ SP<ITexture> CHyprGLRenderer::getBlurTexture(PHLMONITORREF pMonitor) {
 }
 
 void CHyprGLRenderer::unsetEGL() {
-    if (!g_pHyprOpenGL)
+    if (!Render::GL::gl())
         return;
 
-    eglMakeCurrent(g_pHyprOpenGL->m_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglMakeCurrent(Render::GL::gl()->m_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 }
 
 WP<IElementRenderer> CHyprGLRenderer::elementRenderer() {

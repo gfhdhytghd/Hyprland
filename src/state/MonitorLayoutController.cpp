@@ -8,7 +8,7 @@
 #include "../event/EventBus.hpp"
 #include "../i18n/Engine.hpp"
 #include "../macros.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../output/Monitor.hpp"
 #include "../protocols/XDGOutput.hpp"
@@ -29,7 +29,7 @@ void CMonitorLayoutController::scheduleRecheck() {
         return;
 
     m_scheduled = true;
-    g_pEventLoopManager->doLater([this] {
+    EventLoop::mgr()->doLater([this] {
         arrange();
         checkOverlapsAndNotify();
 
@@ -72,7 +72,7 @@ void CMonitorLayoutController::arrange() const {
     State::monitorPositionController()->arrange(arrangeableMonitors, *PXWLFORCESCALEZERO);
 
     for (const auto& m : State::monitorState()->monitors()) {
-        g_pHyprRenderer->arrangeLayersForMonitor(m->m_id);
+        Render::renderer()->arrangeLayersForMonitor(m->m_id);
     }
 
     PROTO::xdgOutput->updateAllOutputs();
@@ -80,11 +80,11 @@ void CMonitorLayoutController::arrange() const {
 
 #ifndef NO_XWAYLAND
     const auto box = calculateUnifiedX11WorkArea();
-    if (g_pXWayland && g_pXWayland->m_wm) {
+    if (XWayland::xwayland() && XWayland::xwayland()->m_wm) {
         if (box)
-            g_pXWayland->m_wm->updateWorkArea(box->x, box->y, box->w, box->h);
+            XWayland::xwayland()->m_wm->updateWorkArea(box->x, box->y, box->w, box->h);
         else
-            g_pXWayland->m_wm->updateWorkArea(0, 0, 0, 0);
+            XWayland::xwayland()->m_wm->updateWorkArea(0, 0, 0, 0);
     }
 
 #endif

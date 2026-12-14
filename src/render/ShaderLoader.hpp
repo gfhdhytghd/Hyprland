@@ -113,5 +113,5 @@ namespace Render {
         bool                                  m_gles2 = false;
     };
 
-    inline UP<CShaderLoader> g_pShaderLoader;
+    UP<CShaderLoader>& shaderLoader();
 }

@@ -40,7 +40,9 @@ class CSyncTimeline;
 namespace NColorManagement {
     struct SHardwareCM;
 }
-class CEventLoopTimer;
+namespace EventLoop {
+    class CEventLoopTimer;
+}
 
 namespace Monitor {
     class CMonitorResources;
@@ -131,38 +133,38 @@ namespace Monitor {
         CMonitorZoomController      m_zoomController;
         bool                        m_zoomSoftwareCursorLock = false;
         // the cursor zoom renderMonitor sampled for this frame, which both its cursor lock and the conversion bypass follow
-        float                  m_frameCursorZoom    = 1.F;
-        int                    m_damageBlinkCleanup = 0;
+        float                          m_frameCursorZoom    = 1.F;
+        int                            m_damageBlinkCleanup = 0;
 
-        bool                   m_appliedVCGTEnabled   = true;
-        uint16_t               m_committedContentType = DRM_MODE_CONTENT_TYPE_GRAPHICS;
-        NTransferFunction::eTF m_appliedGlobalSdrEotf = NTransferFunction::TF_DEFAULT;
-        bool                   m_dpmsStatus           = true;
-        bool                   m_vrrActive            = false; // this can be TRUE even if VRR is not active in the case that this display does not support it.
-        bool                   m_enabled10bit         = false; // as above, this can be TRUE even if 10 bit failed.
-        NCMType::eCMType       m_cmType               = NCMType::CM_SRGB;
-        NTransferFunction::eTF m_sdrEotf              = NTransferFunction::TF_DEFAULT;
-        float                  m_sdrSaturation        = 1.0f;
-        float                  m_sdrBrightness        = 1.0f;
-        float                  m_sdrMinLuminance      = 0.2f;
-        int                    m_referenceLuminance   = -1;
-        bool                   m_createdByUser        = false;
-        bool                   m_isUnsafeFallback     = false;
+        bool                           m_appliedVCGTEnabled   = true;
+        uint16_t                       m_committedContentType = DRM_MODE_CONTENT_TYPE_GRAPHICS;
+        NTransferFunction::eTF         m_appliedGlobalSdrEotf = NTransferFunction::TF_DEFAULT;
+        bool                           m_dpmsStatus           = true;
+        bool                           m_vrrActive            = false; // this can be TRUE even if VRR is not active in the case that this display does not support it.
+        bool                           m_enabled10bit         = false; // as above, this can be TRUE even if 10 bit failed.
+        NCMType::eCMType               m_cmType               = NCMType::CM_SRGB;
+        NTransferFunction::eTF         m_sdrEotf              = NTransferFunction::TF_DEFAULT;
+        float                          m_sdrSaturation        = 1.0f;
+        float                          m_sdrBrightness        = 1.0f;
+        float                          m_sdrMinLuminance      = 0.2f;
+        int                            m_referenceLuminance   = -1;
+        bool                           m_createdByUser        = false;
+        bool                           m_isUnsafeFallback     = false;
 
-        SP<CEventLoopTimer>    m_dpmsRetryTimer;
+        SP<EventLoop::CEventLoopTimer> m_dpmsRetryTimer;
 
-        bool                   m_pendingFrame    = false; // if we schedule a frame during rendering, reschedule it after
-        bool                   m_renderingActive = false;
+        bool                           m_pendingFrame    = false; // if we schedule a frame during rendering, reschedule it after
+        bool                           m_renderingActive = false;
 
-        bool                   m_ratsScheduled = false;
-        CTimer                 m_lastPresentationTimer;
+        bool                           m_ratsScheduled = false;
+        CTimer                         m_lastPresentationTimer;
 
-        bool                   m_isBeingLeased = false;
+        bool                           m_isBeingLeased = false;
 
-        Config::CMonitorRule   m_activeMonitorRule;
+        Config::CMonitorRule           m_activeMonitorRule;
 
-        SP<Render::ITexture>   m_splash;
-        SP<Render::ITexture>   m_background;
+        SP<Render::ITexture>           m_splash;
+        SP<Render::ITexture>           m_background;
 
         // explicit sync
         Hyprutils::OS::CFileDescriptor m_inFence; // TODO: remove when aq uses CFileDescriptor
@@ -503,7 +505,7 @@ namespace Monitor {
         bool                                       m_hardwareCMFailed = false; // the driver rejected it, stop trying until reconfigured
         NColorManagement::CHardwareCMCache         m_hardwareCMCache;
         int                                        m_modeRetryCount = 0;
-        SP<CEventLoopTimer>                        m_modeRetryTimer;
+        SP<EventLoop::CEventLoopTimer>             m_modeRetryTimer;
 
         // Resources
         UP<Monitor::CMonitorResources> m_resources;

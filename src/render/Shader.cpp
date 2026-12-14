@@ -312,12 +312,12 @@ void CShader::getUniformLocations() {
 void CShader::createVao() {
     GLuint shaderVao = 0, shaderVbo = 0, shaderUvVao = 0, shaderUvVbo = 0;
 
-    g_pHyprOpenGL->m_proc.glGenVertexArrays(1, &shaderVao);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shaderVao);
+    Render::GL::gl()->m_proc.glGenVertexArrays(1, &shaderVao);
+    Render::GL::gl()->m_proc.glBindVertexArray(shaderVao);
 
     if (m_uniformLocations[SHADER_POS_ATTRIB] != -1) {
         glGenBuffers(1, &shaderVbo);
-        g_pHyprOpenGL->bindArrayBuffer(shaderVbo);
+        Render::GL::gl()->bindArrayBuffer(shaderVbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), fullVerts.data(), GL_STATIC_DRAW);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_POS_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_POS_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, x));
@@ -325,18 +325,18 @@ void CShader::createVao() {
 
     // UV VBO (static, default UVs never change)
     if (m_uniformLocations[SHADER_TEX_ATTRIB] != -1 && shaderVbo != 0) {
-        g_pHyprOpenGL->bindArrayBuffer(shaderVbo);
+        Render::GL::gl()->bindArrayBuffer(shaderVbo);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_TEX_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_TEX_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, u));
     }
 
     // second, streamed pair, only bound by draws that override the UVs
     if (m_uniformLocations[SHADER_TEX_ATTRIB] != -1 && shaderVbo != 0) {
-        g_pHyprOpenGL->m_proc.glGenVertexArrays(1, &shaderUvVao);
-        g_pHyprOpenGL->m_proc.glBindVertexArray(shaderUvVao);
+        Render::GL::gl()->m_proc.glGenVertexArrays(1, &shaderUvVao);
+        Render::GL::gl()->m_proc.glBindVertexArray(shaderUvVao);
 
         glGenBuffers(1, &shaderUvVbo);
-        g_pHyprOpenGL->bindArrayBuffer(shaderUvVbo);
+        Render::GL::gl()->bindArrayBuffer(shaderUvVbo);
         glBufferData(GL_ARRAY_BUFFER, sizeof(fullVerts), fullVerts.data(), GL_DYNAMIC_DRAW);
         glEnableVertexAttribArray(m_uniformLocations[SHADER_POS_ATTRIB]);
         glVertexAttribPointer(m_uniformLocations[SHADER_POS_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, x));
@@ -344,8 +344,8 @@ void CShader::createVao() {
         glVertexAttribPointer(m_uniformLocations[SHADER_TEX_ATTRIB], 2, GL_FLOAT, GL_FALSE, sizeof(SVertex), (void*)offsetof(SVertex, u));
     }
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
-    g_pHyprOpenGL->bindArrayBuffer(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->bindArrayBuffer(0);
 
     m_uniformLocations[SHADER_SHADER_VAO]    = shaderVao;
     m_uniformLocations[SHADER_SHADER_VBO]    = shaderVbo;
@@ -451,7 +451,7 @@ void CShader::setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLbool
     }
 
     cached = SUniformMatrix3Data{.count = count, .transpose = transpose, .value = value};
-    if (g_pHyprOpenGL->isLegacy() && transpose) {
+    if (Render::GL::gl()->isLegacy() && transpose) {
         for (size_t row = 0; row < 3; ++row) {
             for (size_t col = row + 1; col < 3; ++col)
                 std::swap(value[row * 3 + col], value[col * 3 + row]);
@@ -463,7 +463,7 @@ void CShader::setUniformMatrix3fv(eShaderUniform location, GLsizei count, GLbool
 
 void CShader::setUniformMatrix4x2fv(eShaderUniform location, GLsizei count, GLboolean transpose, std::array<GLfloat, 8> value) {
     // Non-square matrices have no GLES2 uniform type.
-    if (g_pHyprOpenGL->isLegacy())
+    if (Render::GL::gl()->isLegacy())
         return;
 
     if (m_uniformLocations.at(location) == -1)
@@ -527,16 +527,16 @@ void CShader::destroy() {
     shaderUvVao = m_uniformLocations[SHADER_SHADER_UV_VAO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_UV_VAO];
     shaderUvVbo = m_uniformLocations[SHADER_SHADER_UV_VBO] == -1 ? 0 : m_uniformLocations[SHADER_SHADER_UV_VBO];
 
-    g_pHyprOpenGL->bindArrayBuffer(0);
+    Render::GL::gl()->bindArrayBuffer(0);
 
     if (shaderVao)
-        g_pHyprOpenGL->m_proc.glDeleteVertexArrays(1, &shaderVao);
+        Render::GL::gl()->m_proc.glDeleteVertexArrays(1, &shaderVao);
 
     if (shaderVbo)
         glDeleteBuffers(1, &shaderVbo);
 
     if (shaderUvVao)
-        g_pHyprOpenGL->m_proc.glDeleteVertexArrays(1, &shaderUvVao);
+        Render::GL::gl()->m_proc.glDeleteVertexArrays(1, &shaderUvVao);
 
     if (shaderUvVbo)
         glDeleteBuffers(1, &shaderUvVbo);

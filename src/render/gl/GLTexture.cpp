@@ -23,9 +23,9 @@ static bool isSwizzle(const SPixelFormat* format, const std::array<GLint, 4>& rg
 // GLES2 has neither sized internal formats nor texture swizzles: upload R/B swapped 8-bit data as BGRA, and only
 // the 8-bit and 565 types exist.
 static std::optional<SUploadFormat> uploadFormat(const SPixelFormat* format) {
-    if (!g_pHyprOpenGL->isLegacy())
+    if (!Render::GL::gl()->isLegacy())
         return SUploadFormat{
-            .internalFormat = g_pHyprOpenGL->textureInternalFormat(format), .format = sc<GLenum>(format->glFormat), .type = sc<GLenum>(format->glType), .swizzle = true};
+            .internalFormat = Render::GL::gl()->textureInternalFormat(format), .format = sc<GLenum>(format->glFormat), .type = sc<GLenum>(format->glType), .swizzle = true};
 
     if ((format->glFormat != GL_RGBA && format->glFormat != GL_RGB && format->glFormat != GL_BGRA_EXT) ||
         (format->glType != GL_UNSIGNED_BYTE && format->glType != GL_UNSIGNED_SHORT_5_6_5))
@@ -45,17 +45,17 @@ CGLTexture::CGLTexture(bool opaque) {
 }
 
 CGLTexture::~CGLTexture() {
-    if (!g_pCompositor || g_pCompositor->m_isShuttingDown || !g_pHyprRenderer || !g_pHyprOpenGL)
+    if (!Core::compositor() || Core::compositor()->m_isShuttingDown || !Render::renderer() || !Render::GL::gl())
         return;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
     if (m_texID) {
         GLCALL(glDeleteTextures(1, &m_texID));
         m_texID = 0;
     }
 
     if (m_eglImage)
-        g_pHyprOpenGL->m_proc.eglDestroyImageKHR(g_pHyprOpenGL->m_eglDisplay, m_eglImage);
+        Render::GL::gl()->m_proc.eglDestroyImageKHR(Render::GL::gl()->m_eglDisplay, m_eglImage);
     m_eglImage = nullptr;
     m_cachedStates.fill(std::nullopt);
 }
@@ -63,7 +63,7 @@ CGLTexture::~CGLTexture() {
 CGLTexture::CGLTexture(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, const Vector2D& size_, bool keepDataCopy, bool opaque) :
     ITexture(drmFormat, pixels, stride, size_, keepDataCopy, opaque) {
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     const auto format = getPixelFormatFromDRM(drmFormat);
     ASSERT(format);
@@ -105,7 +105,7 @@ CGLTexture::CGLTexture(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, con
 
 CGLTexture::CGLTexture(const Aquamarine::SDMABUFAttrs& attrs, void* image, bool opaque) {
     m_opaque = opaque;
-    if (!g_pHyprOpenGL->m_proc.glEGLImageTargetTexture2DOES) {
+    if (!Render::GL::gl()->m_proc.glEGLImageTargetTexture2DOES) {
         LOG(Log::ERR, "Cannot create a dmabuf texture: no glEGLImageTargetTexture2DOES");
         return;
     }
@@ -127,7 +127,7 @@ CGLTexture::CGLTexture(const Aquamarine::SDMABUFAttrs& attrs, void* image, bool 
     bind();
     setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     setTexParameter(GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    GLCALL(g_pHyprOpenGL->m_proc.glEGLImageTargetTexture2DOES(m_target, image));
+    GLCALL(Render::GL::gl()->m_proc.glEGLImageTargetTexture2DOES(m_target, image));
     unbind();
 }
 
@@ -161,7 +161,7 @@ void CGLTexture::update(uint32_t drmFormat, uint8_t* pixels, uint32_t stride, co
     if (damage.empty())
         return;
 
-    g_pHyprOpenGL->makeEGLCurrent();
+    Render::GL::gl()->makeEGLCurrent();
 
     const auto format = getPixelFormatFromDRM(drmFormat);
     ASSERT(format);

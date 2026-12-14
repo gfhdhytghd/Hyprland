@@ -29,15 +29,15 @@
 #include "../protocols/core/Compositor.hpp"
 #include "../protocols/ColorManagement.hpp"
 #include "../helpers/cm/ColorManagement.hpp"
-#include "../managers/input/InputManager.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../input/InputManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../pointer/cursor/CursorManager.hpp"
 #include "../helpers/fs/FsUtils.hpp"
 #include "../helpers/env/Env.hpp"
 #include "../helpers/MainLoopExecutor.hpp"
 #include "../i18n/Engine.hpp"
 #include "../event/EventBus.hpp"
-#include "../managers/screenshare/ScreenshareManager.hpp"
+#include "../screenshare/ScreenshareManager.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../state/MonitorState.hpp"
 #include "errorOverlay/Overlay.hpp"
@@ -70,6 +70,11 @@ using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Render;
 using namespace Render::GL;
+
+UP<CHyprOpenGLImpl>& Render::GL::gl() {
+    static UP<CHyprOpenGLImpl> p;
+    return p;
+}
 
 CBox Render::GL::resolveBlurUV(const CBox& destinationBox, const Vector2D& textureSize) {
     if (textureSize.x <= 0.0 || textureSize.y <= 0.0)
@@ -341,7 +346,7 @@ void CHyprOpenGLImpl::addLastPressToHistory(const Vector2D& pos, bool killing, b
 #endif
 }
 
-CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >= 0 ? g_pCompositor->m_drmRenderNode.fd : g_pCompositor->m_drm.fd) {
+CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(Core::compositor()->m_drmRenderNode.fd >= 0 ? Core::compositor()->m_drmRenderNode.fd : Core::compositor()->m_drm.fd) {
     const std::string EGLEXTENSIONS = eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
 
     LOG(Log::DEBUG, "Supported EGL global extensions: ({}) {}", std::ranges::count(EGLEXTENSIONS, ' '), EGLEXTENSIONS);
@@ -484,7 +489,7 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
         if (e.state != WL_POINTER_BUTTON_STATE_PRESSED)
             return;
 
-        addLastPressToHistory(Pointer::mgr()->untransformedPosition(), g_pInputManager->getClickMode() == CLICKMODE_KILL, false);
+        addLastPressToHistory(Pointer::mgr()->untransformedPosition(), Input::mgr()->getClickMode() == CLICKMODE_KILL, false);
     });
 
     m_listeners.touchDown = Event::bus()->m_events.input.touch.down.listen([this](ITouch::SDownEvent e, Event::SCallbackInfo&) {
@@ -494,25 +499,25 @@ CHyprOpenGLImpl::CHyprOpenGLImpl() : m_drmFD(g_pCompositor->m_drmRenderNode.fd >
 
         const auto TOUCH_COORDS = PMONITOR->m_position + (e.pos * PMONITOR->m_size);
 
-        addLastPressToHistory(TOUCH_COORDS, g_pInputManager->getClickMode() == CLICKMODE_KILL, true);
+        addLastPressToHistory(TOUCH_COORDS, Input::mgr()->getClickMode() == CLICKMODE_KILL, true);
     });
 
     m_finalScreenShader = makeShared<CShader>();
 
-    m_shaderCompilerReleaseTimer = makeShared<CEventLoopTimer>(
+    m_shaderCompilerReleaseTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
-        [this](SP<CEventLoopTimer> self, void* data) {
+        [this](SP<EventLoop::CEventLoopTimer> self, void* data) {
             // lets the driver free its compiler state (e.g. mesa's GLSL builtins), it's rebuilt on the next compile
             makeEGLCurrent();
             glReleaseShaderCompiler();
         },
         nullptr);
-    g_pEventLoopManager->addTimer(m_shaderCompilerReleaseTimer);
+    EventLoop::mgr()->addTimer(m_shaderCompilerReleaseTimer);
 }
 
 CHyprOpenGLImpl::~CHyprOpenGLImpl() {
-    if (m_shaderCompilerReleaseTimer && g_pEventLoopManager)
-        g_pEventLoopManager->removeTimer(m_shaderCompilerReleaseTimer);
+    if (m_shaderCompilerReleaseTimer && EventLoop::mgr())
+        EventLoop::mgr()->removeTimer(m_shaderCompilerReleaseTimer);
 
     m_monitorBGFBs.clear();
 
@@ -812,7 +817,7 @@ void CHyprOpenGLImpl::beginSimple(CRenderContext& ctx, PHLMONITOR pMonitor, cons
 
     ctx.m_gl.fakeFrame = true;
 
-    g_pHyprRenderer->bindFB(ctx, FBO);
+    Render::renderer()->bindFB(ctx, FBO);
     ctx.m_gl.offloadedFramebuffer = false;
 
     ctx.m_data.mainFB = ctx.m_data.currentFB;
@@ -820,11 +825,11 @@ void CHyprOpenGLImpl::beginSimple(CRenderContext& ctx, PHLMONITOR pMonitor, cons
 }
 
 void CHyprOpenGLImpl::makeEGLCurrent() {
-    if (!g_pCompositor || !g_pHyprOpenGL)
+    if (!Core::compositor() || !Render::GL::gl())
         return;
 
-    if (eglGetCurrentContext() != g_pHyprOpenGL->m_eglContext)
-        eglMakeCurrent(g_pHyprOpenGL->m_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, g_pHyprOpenGL->m_eglContext);
+    if (eglGetCurrentContext() != Render::GL::gl()->m_eglContext)
+        eglMakeCurrent(Render::GL::gl()->m_eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, Render::GL::gl()->m_eglContext);
 }
 
 bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CRegion& damage_, SP<IFramebuffer> fb, std::optional<CRegion> finalDamage) {
@@ -856,16 +861,16 @@ bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CReg
 
     ctx.m_gl.fakeFrame = !!fb;
 
-    if (!ctx.readOnlyEffects() && g_pHyprRenderer->m_reloadScreenShader) {
-        g_pHyprRenderer->m_reloadScreenShader = false;
-        static auto PSHADER                   = CConfigValue<std::string>("decoration:screen_shader");
+    if (!ctx.readOnlyEffects() && Render::renderer()->m_reloadScreenShader) {
+        Render::renderer()->m_reloadScreenShader = false;
+        static auto PSHADER                      = CConfigValue<std::string>("decoration:screen_shader");
         applyScreenShader(*PSHADER);
     }
 
-    const auto workBuffer = g_pHyprRenderer->getWorkBuffer(ctx);
+    const auto workBuffer = Render::renderer()->getWorkBuffer(ctx);
     if (!workBuffer)
         return false;
-    g_pHyprRenderer->bindFB(ctx, workBuffer);
+    Render::renderer()->bindFB(ctx, workBuffer);
     ctx.m_gl.offloadedFramebuffer = true;
     if (!ctx.m_data.damage.empty())
         GLFB(ctx.m_data.currentFB)->clearAfterInvalidation();
@@ -905,9 +910,9 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
             const auto TARGET_SIZE = ctx.m_data.outFB->m_size;
             const auto TEXTURE     = ctx.m_data.currentFB->getTexture();
 
-            g_pHyprRenderer->bindFB(ctx, ctx.m_data.outFB);
+            Render::renderer()->bindFB(ctx, ctx.m_data.outFB);
             ctx.m_data.fbSize = TARGET_SIZE;
-            g_pHyprRenderer->setProjectionType(ctx, RPT_EXPORT);
+            Render::renderer()->setProjectionType(ctx, RPT_EXPORT);
             ctx.m_data.transformDamage = false;
             ctx.m_data.damage          = CRegion{0, 0, TARGET_SIZE.x, TARGET_SIZE.y};
             setViewport(0, 0, TARGET_SIZE.x, TARGET_SIZE.y);
@@ -937,7 +942,7 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
             blend(false);
 
             const bool                      NEEDS_CM           = ctx.m_data.pMonitor->m_imageDescription->value() != ctx.m_data.mainFB->imageDescription()->value();
-            const bool                      WANTS_FINAL_SHADER = !ctx.m_data.blockScreenShader && (m_finalScreenShader->program() >= 1 || g_pHyprRenderer->m_crashingInProgress);
+            const bool                      WANTS_FINAL_SHADER = !ctx.m_data.blockScreenShader && (m_finalScreenShader->program() >= 1 || Render::renderer()->m_crashingInProgress);
 
             auto                            finalTexture = ctx.m_data.currentFB->getTexture();
             CBox                            finalBox     = monbox;
@@ -948,15 +953,15 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
 
             if (WANTS_FINAL_SHADER) {
                 if (NEEDS_CM) {
-                    postProcessFBs[postProcessCount] = g_pHyprRenderer->getWorkBuffer(ctx);
+                    postProcessFBs[postProcessCount] = Render::renderer()->getWorkBuffer(ctx);
                     if (postProcessFBs[postProcessCount]) {
                         savedDescriptions[postProcessCount] = postProcessFBs[postProcessCount]->imageDescription();
                         postProcessFBs[postProcessCount]->setImageDescription(ctx.m_data.pMonitor->m_imageDescription);
 
                         {
-                            auto guard = g_pHyprRenderer->bindTempFB(ctx, postProcessFBs[postProcessCount]);
+                            auto guard = Render::renderer()->bindTempFB(ctx, postProcessFBs[postProcessCount]);
                             GLFB(postProcessFBs[postProcessCount])->clearAfterInvalidation();
-                            g_pHyprRenderer->setProjectionType(ctx, RPT_MONITOR);
+                            Render::renderer()->setProjectionType(ctx, RPT_MONITOR);
                             ctx.m_data.transformDamage = false;
                             renderTexture(ctx, finalTexture, finalBox, {.finalMonitorCM = true});
                         }
@@ -971,15 +976,15 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
                 }
 
                 if (!NEEDS_CM || finalCMComplete) {
-                    postProcessFBs[postProcessCount] = g_pHyprRenderer->getWorkBuffer(ctx);
+                    postProcessFBs[postProcessCount] = Render::renderer()->getWorkBuffer(ctx);
                     if (postProcessFBs[postProcessCount]) {
                         savedDescriptions[postProcessCount] = postProcessFBs[postProcessCount]->imageDescription();
                         postProcessFBs[postProcessCount]->setImageDescription(ctx.m_data.pMonitor->m_imageDescription);
 
                         {
-                            auto guard = g_pHyprRenderer->bindTempFB(ctx, postProcessFBs[postProcessCount]);
+                            auto guard = Render::renderer()->bindTempFB(ctx, postProcessFBs[postProcessCount]);
                             GLFB(postProcessFBs[postProcessCount])->clearAfterInvalidation();
-                            g_pHyprRenderer->setProjectionType(ctx, RPT_MONITOR);
+                            Render::renderer()->setProjectionType(ctx, RPT_MONITOR);
                             ctx.m_data.transformDamage = false;
                             ctx.m_gl.applyFinalShader  = true;
                             renderTexture(ctx, finalTexture, finalBox, {.finalMonitorCM = true});
@@ -995,9 +1000,9 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
                 }
             }
 
-            g_pHyprRenderer->bindFB(ctx, ctx.m_data.outFB);
+            Render::renderer()->bindFB(ctx, ctx.m_data.outFB);
             setViewport(0, 0, PMONITOR->m_pixelSize.x, PMONITOR->m_pixelSize.y);
-            g_pHyprRenderer->setProjectionType(ctx, RPT_OUTPUT);
+            Render::renderer()->setProjectionType(ctx, RPT_OUTPUT);
             ctx.m_data.transformDamage = true;
 
             if (NEEDS_CM && !finalCMComplete)
@@ -1010,7 +1015,7 @@ void CHyprOpenGLImpl::end(CRenderContext& ctx) {
 
             blend(true);
 
-            g_pHyprRenderer->setProjectionType(ctx, RPT_MONITOR);
+            Render::renderer()->setProjectionType(ctx, RPT_MONITOR);
             ctx.m_data.transformDamage = false;
         }
 
@@ -1053,7 +1058,7 @@ bool CHyprOpenGLImpl::initShaders(const std::string& path) {
 
         m_cmSupported = *PCM && !isLegacy();
 
-        g_pShaderLoader = std::move(shaderLoader);
+        Render::shaderLoader() = std::move(shaderLoader);
 
     } catch (const std::exception& e) {
         if (!m_shadersInitialized)
@@ -1122,7 +1127,7 @@ void CHyprOpenGLImpl::applyScreenShader(const std::string& path) {
     }
 
     if (m_finalScreenShader->getUniformLocation(SHADER_TIME) != -1)
-        m_finalScreenShader->setInitialTime(g_pHyprRenderer->m_globalTimer.getSeconds());
+        m_finalScreenShader->setInitialTime(Render::renderer()->m_globalTimer.getSeconds());
 
     static auto uniformRequireNoDamage = [this](eShaderUniform uniform, const std::string& name) {
         if (*PDT == 0)
@@ -1138,7 +1143,7 @@ void CHyprOpenGLImpl::applyScreenShader(const std::string& path) {
     };
 
     // Allow glitch shader to use time uniform whighout damage tracking
-    if (!g_pHyprRenderer->m_crashingInProgress)
+    if (!Render::renderer()->m_crashingInProgress)
         uniformRequireNoDamage(SHADER_TIME, "time");
 
     uniformRequireNoDamage(SHADER_POINTER, "pointer_position");
@@ -1260,12 +1265,12 @@ void CHyprOpenGLImpl::renderRectWithBlurInternal(CRenderContext& ctx, const CBox
             .radius        = data.round.clamped(shapeBox.size()),
             .roundingPower = data.roundingPower,
         };
-    const bool usePrecomputedBlur = data.xray && !g_pHyprRenderer->blurProviderRequiresLiveBlur();
+    const bool usePrecomputedBlur = data.xray && !Render::renderer()->blurProviderRequiresLiveBlur();
     const auto blurredFB          = usePrecomputedBlur ?
         nullptr :
-        g_pHyprRenderer->blurMainFramebuffer(ctx, data.blurA, damage,
-                                             {.patternBox = patternBox, .owner = data.blurOwner, .shape = shape, .workspacePresentation = data.workspacePresentation});
-    const auto blurredBG          = usePrecomputedBlur ? g_pHyprRenderer->getBlurTexture(ctx) : blurredFB ? blurredFB->getTexture() : nullptr;
+        Render::renderer()->blurMainFramebuffer(ctx, data.blurA, damage,
+                                                {.patternBox = patternBox, .owner = data.blurOwner, .shape = shape, .workspacePresentation = data.workspacePresentation});
+    const auto blurredBG          = usePrecomputedBlur ? Render::renderer()->getBlurTexture(ctx) : blurredFB ? blurredFB->getTexture() : nullptr;
     if (!blurredBG) {
         renderRectWithDamageInternal(ctx, box, col, data);
         return;
@@ -1304,7 +1309,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     ctx.m_data.renderModif.applyToBox(newBox);
 
     const auto  ROUNDING = data.round.clamped(newBox.size());
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     auto        shader = useShader(getShaderVariant(SH_FRAG_QUAD, (ROUNDING.isRounded() ? SH_FEAT_ROUNDING : 0) | globalFeatures(ctx)));
     if (!shader)
@@ -1313,7 +1318,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
 
     // premultiply the color as well as we don't work with straight alpha
     const auto premultiplied = CHyprColor(col.r * col.a, col.g * col.a, col.b * col.a, col.a);
-    const auto converted     = g_pHyprRenderer->getConvertedColor(ctx, premultiplied);
+    const auto converted     = Render::renderer()->getConvertedColor(ctx, premultiplied);
     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, converted.a);
     shader->setUniformFloat4(SHADER_COLOR_SRGB, premultiplied.r, premultiplied.g, premultiplied.b, premultiplied.a);
 
@@ -1326,7 +1331,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
     shader->setUniformFloat4(SHADER_RADIUS, ROUNDING.topLeft, ROUNDING.topRight, ROUNDING.bottomRight, ROUNDING.bottomLeft);
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0) {
         CRegion damageClip{ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height};
@@ -1345,7 +1350,7 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
         });
     }
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     disableScissor();
 }
 
@@ -1449,17 +1454,17 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
 
 void CHyprOpenGLImpl::passCMUniforms(CRenderContext& ctx, WP<CShader> shader, const NColorManagement::PImageDescription imageDescription,
                                      const NColorManagement::PImageDescription targetImageDescription, bool modifySDR, float sdrMinLuminance) {
-    const auto settings =
-        g_pHyprRenderer->getCMSettings(ctx, imageDescription, targetImageDescription, ctx.m_data.surface.valid() ? ctx.m_data.surface.lock() : nullptr, modifySDR, sdrMinLuminance);
+    const auto settings = Render::renderer()->getCMSettings(ctx, imageDescription, targetImageDescription, ctx.m_data.surface.valid() ? ctx.m_data.surface.lock() : nullptr,
+                                                            modifySDR, sdrMinLuminance);
     passCMUniforms(shader, imageDescription, targetImageDescription, modifySDR, sdrMinLuminance, settings);
 }
 
 void CHyprOpenGLImpl::passCMUniforms(CRenderContext& ctx, WP<CShader> shader, const PImageDescription imageDescription) {
-    passCMUniforms(ctx, shader, imageDescription, g_pHyprRenderer->workBufferImageDescription(ctx), true, ctx.m_data.pMonitor->m_sdrMinLuminance);
+    passCMUniforms(ctx, shader, imageDescription, Render::renderer()->workBufferImageDescription(ctx), true, ctx.m_data.pMonitor->m_sdrMinLuminance);
 }
 
 void CHyprOpenGLImpl::passCMUniforms(CRenderContext& ctx, WP<CShader> shader, const PImageDescription imageDescription, const SCMSettings& settings) {
-    passCMUniforms(shader, imageDescription, g_pHyprRenderer->workBufferImageDescription(ctx), true, ctx.m_data.pMonitor->m_sdrMinLuminance, settings);
+    passCMUniforms(shader, imageDescription, Render::renderer()->workBufferImageDescription(ctx), true, ctx.m_data.pMonitor->m_sdrMinLuminance, settings);
 }
 
 WP<CShader> CHyprOpenGLImpl::renderScreenShaderInternal(CRenderContext& ctx) {
@@ -1468,25 +1473,25 @@ WP<CShader> CHyprOpenGLImpl::renderScreenShaderInternal(CRenderContext& ctx) {
 
     auto&             m_renderData = ctx.m_data;
 
-    WP<CShader>       shader =
-        g_pHyprRenderer->m_crashingInProgress ? getShaderVariant(SH_FRAG_GLITCH) : (m_finalScreenShader->program() ? m_finalScreenShader : getShaderVariant(SH_FRAG_PASSTHRURGBA));
+    WP<CShader>       shader = Render::renderer()->m_crashingInProgress ? getShaderVariant(SH_FRAG_GLITCH) :
+                                                                          (m_finalScreenShader->program() ? m_finalScreenShader : getShaderVariant(SH_FRAG_PASSTHRURGBA));
 
     shader = useShader(shader);
     if (!shader)
         return nullptr;
 
-    if (*PDT == 0 || g_pHyprRenderer->m_crashingInProgress)
-        shader->setUniformFloat(SHADER_TIME, g_pHyprRenderer->m_globalTimer.getSeconds() - shader->getInitialTime());
+    if (*PDT == 0 || Render::renderer()->m_crashingInProgress)
+        shader->setUniformFloat(SHADER_TIME, Render::renderer()->m_globalTimer.getSeconds() - shader->getInitialTime());
     else
         shader->setUniformFloat(SHADER_TIME, 0.f);
 
     shader->setUniformInt(SHADER_WL_OUTPUT, m_renderData.pMonitor->m_id);
     shader->setUniformFloat2(SHADER_FULL_SIZE, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y);
     shader->setUniformFloat(SHADER_POINTER_INACTIVE_TIMEOUT, *PCURSORTIMEOUT);
-    shader->setUniformInt(SHADER_POINTER_HIDDEN, g_pHyprRenderer->m_cursorHiddenByCondition);
-    shader->setUniformInt(SHADER_POINTER_KILLING, g_pInputManager->getClickMode() == CLICKMODE_KILL);
-    shader->setUniformInt(SHADER_POINTER_SHAPE, g_pHyprRenderer->m_lastCursorData.shape);
-    shader->setUniformInt(SHADER_POINTER_SHAPE_PREVIOUS, g_pHyprRenderer->m_lastCursorData.shapePrevious);
+    shader->setUniformInt(SHADER_POINTER_HIDDEN, Render::renderer()->m_cursorHiddenByCondition);
+    shader->setUniformInt(SHADER_POINTER_KILLING, Input::mgr()->getClickMode() == CLICKMODE_KILL);
+    shader->setUniformInt(SHADER_POINTER_SHAPE, Render::renderer()->m_lastCursorData.shape);
+    shader->setUniformInt(SHADER_POINTER_SHAPE_PREVIOUS, Render::renderer()->m_lastCursorData.shapePrevious);
     shader->setUniformFloat(SHADER_POINTER_SIZE, Pointer::Cursor::mgr()->getScaledSize());
 
     if (*PDT == 0) {
@@ -1510,8 +1515,8 @@ WP<CShader> CHyprOpenGLImpl::renderScreenShaderInternal(CRenderContext& ctx) {
         shader->setUniformInt(SHADER_POINTER_PRESSED_KILLED, m_pressedHistoryKilled);
         shader->setUniformInt(SHADER_POINTER_PRESSED_TOUCHED, m_pressedHistoryTouched);
 
-        shader->setUniformFloat(SHADER_POINTER_LAST_ACTIVE, g_pInputManager->m_lastCursorMovement.getSeconds());
-        shader->setUniformFloat(SHADER_POINTER_SWITCH_TIME, g_pHyprRenderer->m_lastCursorData.switchedTimer.getSeconds());
+        shader->setUniformFloat(SHADER_POINTER_LAST_ACTIVE, Input::mgr()->m_lastCursorMovement.getSeconds());
+        shader->setUniformFloat(SHADER_POINTER_SWITCH_TIME, Render::renderer()->m_lastCursorData.switchedTimer.getSeconds());
 
     } else {
         shader->setUniformFloat2(SHADER_POINTER, 0.f, 0.f);
@@ -1527,8 +1532,8 @@ WP<CShader> CHyprOpenGLImpl::renderScreenShaderInternal(CRenderContext& ctx) {
         shader->setUniformFloat(SHADER_POINTER_SWITCH_TIME, 0.f);
     }
 
-    if (g_pHyprRenderer->m_crashingInProgress) {
-        shader->setUniformFloat(SHADER_DISTORT, g_pHyprRenderer->m_crashingDistort);
+    if (Render::renderer()->m_crashingInProgress) {
+        shader->setUniformFloat(SHADER_DISTORT, Render::renderer()->m_crashingDistort);
         shader->setUniformFloat2(SHADER_FULL_SIZE, m_renderData.pMonitor->m_transformedSize.x, m_renderData.pMonitor->m_transformedSize.y);
     }
 
@@ -1558,7 +1563,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shaderFeatures &= ~SH_FEAT_RGBA;
 
     const auto  surface                       = ctx.m_data.surface;
-    const auto  WORK_BUFFER_IMAGE_DESCRIPTION = g_pHyprRenderer->workBufferImageDescription(ctx);
+    const auto  WORK_BUFFER_IMAGE_DESCRIPTION = Render::renderer()->workBufferImageDescription(ctx);
 
     const auto  source                   = textureColorSource(tex->m_imageDescription, surface ? surface->m_current.imageDescription : nullptr,
                                                               data.cmBackToSRGB || data.finalMonitorCM ? WORK_BUFFER_IMAGE_DESCRIPTION : nullptr);
@@ -1604,7 +1609,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     // The fullscreen CTM converts only the frame KMS scans out. Captures, copies and other scenes still need their own conversion.
     // render:cm_sdr_eotf can decode a described sRGB source as gamma 2.2, which no longer matches an equal target description.
     const bool sourceTFOverridden =
-        g_pHyprRenderer->effectiveSourceTF(ctx, SOURCE_IMAGE_DESCRIPTION, source.useSurfacePolicy) != SOURCE_IMAGE_DESCRIPTION->value().transferFunction;
+        Render::renderer()->effectiveSourceTF(ctx, SOURCE_IMAGE_DESCRIPTION, source.useSurfacePolicy) != SOURCE_IMAGE_DESCRIPTION->value().transferFunction;
     const bool tinted = data.allowDim && ctx.m_data.currentWindow &&
         (ctx.m_data.currentWindow->presentation().notRespondingTint() > 0 || ctx.m_data.currentWindow->presentation().dimPercent() > 0);
     // A tint on PQ or HLG scales display light, which needs the target transfer function in the shader.
@@ -1626,8 +1631,8 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shaderFeatures |= SH_FEAT_ROUNDING;
 
     if (!skipCM) {
-        const auto settings = g_pHyprRenderer->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
-                                                             ctx.m_data.pMonitor->m_sdrMinLuminance, source.useSurfacePolicy, data.sdrMonitorCopy);
+        const auto settings = Render::renderer()->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
+                                                                ctx.m_data.pMonitor->m_sdrMinLuminance, source.useSurfacePolicy, data.sdrMonitorCopy);
 
         shaderFeatures |= SH_FEAT_CM;
 
@@ -1755,7 +1760,7 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
     // wl_surface::set_buffer_transform: "The compositor applies the inverse of this transformation whenever it uses the buffer contents."
     Hyprutils::Math::eTransform TRANSFORM = Math::invertTransform(tex->m_transform);
 
-    const auto&                 glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox, TRANSFORM);
+    const auto&                 glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox, TRANSFORM);
 
     const bool                  useScreenShader = ctx.m_gl.applyFinalShader;
 
@@ -1785,7 +1790,7 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
     const GLint CUSTOM_VAO = shader->getUniformLocation(SHADER_SHADER_UV_VAO);
 
     if (CUSTOMUV && CUSTOM_VAO) {
-        GLCALL(g_pHyprOpenGL->m_proc.glBindVertexArray(CUSTOM_VAO));
+        GLCALL(Render::GL::gl()->m_proc.glBindVertexArray(CUSTOM_VAO));
         bindArrayBuffer(shader->getUniformLocation(SHADER_SHADER_UV_VBO));
 
         // Keep the old block available to previous draws while custom UVs update.
@@ -1809,7 +1814,7 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
 
         glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(verts), verts.data());
     } else
-        GLCALL(g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO)));
+        GLCALL(Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO)));
 
     if (!ctx.m_data.clipBox.empty() || !data.clipRegion.empty()) {
         CRegion damageClip = ctx.m_data.clipBox;
@@ -1836,7 +1841,7 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
         });
     }
 
-    GLCALL(g_pHyprOpenGL->m_proc.glBindVertexArray(0));
+    GLCALL(Render::GL::gl()->m_proc.glBindVertexArray(0));
     bindArrayBuffer(0);
     tex->unbind();
 }
@@ -1854,7 +1859,7 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
 
     Hyprutils::Math::eTransform TRANSFORM = tex->m_transform;
 
-    const auto&                 glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox, TRANSFORM);
+    const auto&                 glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox, TRANSFORM);
 
     setActiveTexture(GL_TEXTURE0);
     tex->bind();
@@ -1878,7 +1883,7 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
-    GLCALL(g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_UV_VAO)));
+    GLCALL(Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_UV_VAO)));
     bindArrayBuffer(shader->getUniformLocation(SHADER_SHADER_UV_VBO));
 
     glBufferData(GL_ARRAY_BUFFER, sizeof(SMeshRenderVertex) * vertices.size(), nullptr, GL_DYNAMIC_DRAW);
@@ -1907,7 +1912,7 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
         });
     }
 
-    GLCALL(g_pHyprOpenGL->m_proc.glBindVertexArray(0));
+    GLCALL(Render::GL::gl()->m_proc.glBindVertexArray(0));
     bindArrayBuffer(0);
     tex->unbind();
 }
@@ -1925,7 +1930,7 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     ctx.m_data.renderModif.applyToBox(newBox);
 
     // get transform
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     setActiveTexture(GL_TEXTURE0);
     tex->bind();
@@ -1947,7 +1952,7 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     }
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
     shader->setUniformInt(SHADER_TEX, 0);
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
         scissor(ctx, &RECT, ctx.m_data.transformDamage);
@@ -1955,7 +1960,7 @@ void CHyprOpenGLImpl::renderTexturePrimitive(CRenderContext& ctx, SP<ITexture> t
     });
 
     disableScissor();
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     tex->unbind();
 }
 
@@ -1969,7 +1974,7 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
     ctx.m_data.renderModif.applyToBox(newBox);
 
     // get transform
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     auto        shader = useShader(getShaderVariant(SH_FRAG_MATTE, globalFeatures(ctx)));
     if (!shader)
@@ -1985,7 +1990,7 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
     auto matteTex = matte->getTexture();
     matteTex->bind();
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     ctx.m_data.damage.forEachRect([this, &ctx](const auto& RECT) {
         scissor(ctx, &RECT, ctx.m_data.transformDamage);
@@ -1993,7 +1998,7 @@ void CHyprOpenGLImpl::renderTextureMatte(CRenderContext& ctx, SP<ITexture> tex, 
     });
 
     disableScissor();
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     tex->unbind();
 }
 
@@ -2166,11 +2171,11 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
 }
 
 static SShaderVariant getDecoVariant(CRenderContext& ctx) {
-    const bool IS_ICC = g_pHyprRenderer->workBufferImageDescription(ctx)->value().icc.present;
+    const bool IS_ICC = Render::renderer()->workBufferImageDescription(ctx)->value().icc.present;
     // Decorations are sRGB drawn into the work buffer, the same conversion passCMUniforms sets up for them.
     // Config colors are sRGB like in getConvertedColor, independent of the SDR content EOTF policy.
-    const auto         settings = g_pHyprRenderer->getCMSettings(ctx, DEFAULT_SRGB_IMAGE_DESCRIPTION, g_pHyprRenderer->workBufferImageDescription(ctx), nullptr, true,
-                                                                 ctx.m_data.pMonitor->m_sdrMinLuminance);
+    const auto         settings = Render::renderer()->getCMSettings(ctx, DEFAULT_SRGB_IMAGE_DESCRIPTION, Render::renderer()->workBufferImageDescription(ctx), nullptr, true,
+                                                                    ctx.m_data.pMonitor->m_sdrMinLuminance);
 
     ShaderFeatureFlags features = SH_FEAT_ROUNDING | SH_FEAT_CM | globalFeatures(ctx);
     if (IS_ICC)
@@ -2216,13 +2221,13 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     const auto  round      = data.round.expanded(scaledBorderSize).clamped(newBox.size());
     const auto  outerRound = data.outerRound == Math::SCornerRadii{-1.F} ? round : data.outerRound.clamped(newBox.size());
 
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     const auto  BLEND = m_blend;
 
     WP<CShader> shader;
 
-    const bool  skipCM = !m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_BORDER1, getDecoVariant(ctx)));
         if (!shader)
@@ -2260,7 +2265,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     // calculate the border's region, which we need to render over. No need to run the shader on
     // things outside there
@@ -2277,7 +2282,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
         });
     }
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 
     blend(BLEND);
 }
@@ -2312,12 +2317,12 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     const auto  round      = data.round.expanded(scaledBorderSize).clamped(newBox.size());
     const auto  outerRound = data.outerRound == Math::SCornerRadii{-1.F} ? round : data.outerRound.clamped(newBox.size());
 
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     const auto  BLEND = m_blend;
 
     WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_BORDER1, getDecoVariant(ctx)));
         if (!shader)
@@ -2359,7 +2364,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
     shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     // calculate the border's region, which we need to render over. No need to run the shader on
     // things outside there
@@ -2376,7 +2381,7 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
         });
     }
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
     blend(BLEND);
 }
 
@@ -2403,11 +2408,11 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     const auto  SHADOWPOWER = std::clamp(sc<int>(*PSHADOWPOWER), 1, 4);
 
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     // Shadow colours are sRGB config colours like the other decorations, converted per pixel after the falloff is known.
     WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_SHADOW, getDecoVariant(ctx)));
         if (!shader)
@@ -2455,7 +2460,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
     shader->setUniformFloat2(SHADER_WINDOW_BOTTOM_RIGHT, -1.F, -1.F);
     shader->setUniformFloat4(SHADER_THICK, 0.F, 0.F, 0.F, 0.F);
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     CRegion drawRegion;
 
@@ -2499,7 +2504,7 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         });
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 }
 
 void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math::SCornerRadii round, float roundingPower, int range, const Config::CGradientValueData& grad,
@@ -2524,10 +2529,10 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
 
     const auto  GLOWPOWER = std::clamp(sc<int>(*PGLOWPOWER), 1, 4);
 
-    const auto& glMatrix = g_pHyprRenderer->projectBoxToTarget(ctx, newBox);
+    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !g_pHyprRenderer->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, getDecoVariant(ctx)));
         if (!shader)
@@ -2571,7 +2576,7 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     shader->setUniformFloat(SHADER_RANGE, range);
     shader->setUniformFloat(SHADER_SHADOW_POWER, GLOWPOWER);
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
+    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
 
     if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0) {
         CRegion damageClip{ctx.m_data.clipBox.x, ctx.m_data.clipBox.y, ctx.m_data.clipBox.width, ctx.m_data.clipBox.height};
@@ -2590,7 +2595,7 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
         });
     }
 
-    g_pHyprOpenGL->m_proc.glBindVertexArray(0);
+    Render::GL::gl()->m_proc.glBindVertexArray(0);
 }
 
 bool CHyprOpenGLImpl::saveBufferForMirror(CRenderContext& ctx, const CBox& box) {
@@ -2605,7 +2610,7 @@ bool CHyprOpenGLImpl::saveBufferForMirror(CRenderContext& ctx, const CBox& box) 
             return false;
         }
 
-        auto guard = g_pHyprRenderer->bindTempFB(ctx, FB);
+        auto guard = Render::renderer()->bindTempFB(ctx, FB);
 
         blend(false);
         renderTexture(ctx, texture, box,
@@ -2641,13 +2646,13 @@ WP<CShader> CHyprOpenGLImpl::useShader(WP<CShader> prog) {
 void CHyprOpenGLImpl::destroyMonitorResources(PHLMONITORREF pMonitor) {
     makeEGLCurrent();
 
-    if (!g_pHyprOpenGL)
+    if (!Render::GL::gl())
         return;
 
-    auto TEXIT = g_pHyprOpenGL->m_monitorBGFBs.find(pMonitor);
-    if (TEXIT != g_pHyprOpenGL->m_monitorBGFBs.end()) {
+    auto TEXIT = Render::GL::gl()->m_monitorBGFBs.find(pMonitor);
+    if (TEXIT != Render::GL::gl()->m_monitorBGFBs.end()) {
         TEXIT->second.reset();
-        g_pHyprOpenGL->m_monitorBGFBs.erase(TEXIT);
+        Render::GL::gl()->m_monitorBGFBs.erase(TEXIT);
     }
 
     if (pMonitor)
@@ -2820,7 +2825,7 @@ WP<CShader> CHyprOpenGLImpl::getShaderVariant(ePreparedFragmentShader frag, cons
 
         LOG(Log::INFO, "compiling feature set {} (TFs {} -> {}) for {}", variant.features, sc<int>(variant.sourceTF), sc<int>(variant.targetTF), FRAG_SHADERS[frag]);
 
-        const auto fragSrc = g_pShaderLoader->getVariantSource(frag, variant);
+        const auto fragSrc = Render::shaderLoader()->getVariantSource(frag, variant);
 
         scheduleShaderCompilerRelease();
 
@@ -2910,10 +2915,10 @@ float SRenderModifData::combinedScale() {
 }
 
 UP<CEGLSync> CEGLSync::create() {
-    if (!g_pHyprOpenGL->explicitSyncSupported())
+    if (!Render::GL::gl()->explicitSyncSupported())
         return nullptr;
 
-    EGLSyncKHR sync = g_pHyprOpenGL->m_proc.eglCreateSyncKHR(g_pHyprOpenGL->m_eglDisplay, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
+    EGLSyncKHR sync = Render::GL::gl()->m_proc.eglCreateSyncKHR(Render::GL::gl()->m_eglDisplay, EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr);
 
     if UNLIKELY (sync == EGL_NO_SYNC_KHR) {
         LOG(Log::ERR, "eglCreateSyncKHR failed");
@@ -2923,12 +2928,12 @@ UP<CEGLSync> CEGLSync::create() {
     // we need to flush otherwise we might not get a valid fd
     glFlush();
 
-    int fd = g_pHyprOpenGL->m_proc.eglDupNativeFenceFDANDROID(g_pHyprOpenGL->m_eglDisplay, sync);
+    int fd = Render::GL::gl()->m_proc.eglDupNativeFenceFDANDROID(Render::GL::gl()->m_eglDisplay, sync);
     if UNLIKELY (fd == EGL_NO_NATIVE_FENCE_FD_ANDROID) {
         const auto ERR = eglGetError();
         LOG(Log::ERR, "eglDupNativeFenceFDANDROID failed: 0x{:x}", sc<int>(ERR));
 
-        if (g_pHyprOpenGL->m_proc.eglDestroySyncKHR(g_pHyprOpenGL->m_eglDisplay, sync) != EGL_TRUE)
+        if (Render::GL::gl()->m_proc.eglDestroySyncKHR(Render::GL::gl()->m_eglDisplay, sync) != EGL_TRUE)
             LOG(Log::ERR, "eglDestroySyncKHR failed after eglDupNativeFenceFDANDROID failure");
 
         return nullptr;
@@ -2946,7 +2951,7 @@ CEGLSync::~CEGLSync() {
     if UNLIKELY (m_sync == EGL_NO_SYNC_KHR)
         return;
 
-    if UNLIKELY (g_pHyprOpenGL && g_pHyprOpenGL->m_proc.eglDestroySyncKHR(g_pHyprOpenGL->m_eglDisplay, m_sync) != EGL_TRUE)
+    if UNLIKELY (Render::GL::gl() && Render::GL::gl()->m_proc.eglDestroySyncKHR(Render::GL::gl()->m_eglDisplay, m_sync) != EGL_TRUE)
         LOG(Log::ERR, "eglDestroySyncKHR failed");
 }
 

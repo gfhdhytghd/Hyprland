@@ -7,7 +7,7 @@
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <config/supplementary/jeremy/Jeremy.hpp>
 #include <event/EventBus.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <output/Monitor.hpp>
 #include <output/OutputCommitCoordinator.hpp>
 #include <protocols/PresentationTime.hpp>
@@ -71,8 +71,8 @@ class CHDRImageDescriptionTest : public ::testing::Test {
     PHLMONITOR makeMonitor(bool withEDID);
 
   private:
-    UP<CCompositor>                      m_previousCompositor;
-    UP<CEventLoopManager>                m_previousEventLoop;
+    UP<Core::CCompositor>                m_previousCompositor;
+    UP<EventLoop::CEventLoopManager>     m_previousEventLoop;
     UP<Render::IHyprRenderer>            m_previousRenderer;
     UP<State::CMonitorStateTracker>      m_previousMonitors;
     UP<Event::CEventBus>                 m_previousEventBus;
@@ -83,9 +83,9 @@ class CHDRImageDescriptionTest : public ::testing::Test {
 };
 
 void CHDRImageDescriptionTest::SetUp() {
-    m_previousCompositor = std::move(g_pCompositor);
-    m_previousEventLoop  = std::move(g_pEventLoopManager);
-    m_previousRenderer   = std::move(g_pHyprRenderer);
+    m_previousCompositor = std::move(Core::compositor());
+    m_previousEventLoop  = std::move(EventLoop::mgr());
+    m_previousRenderer   = std::move(Render::renderer());
     m_previousMonitors   = std::move(State::monitorState());
     m_previousEventBus   = std::move(Event::bus());
     m_previousConfig     = std::move(Config::mgr());
@@ -95,9 +95,9 @@ void CHDRImageDescriptionTest::SetUp() {
 
     Event::bus()          = makeUnique<Event::CEventBus>();
     State::monitorState() = makeUnique<State::CMonitorStateTracker>();
-    g_pCompositor         = makeUnique<CCompositor>(true);
+    Core::compositor()    = makeUnique<Core::CCompositor>(true);
     // Construct only config defaults. This dummy path is never loaded or written.
-    g_pCompositor->m_explicitConfigPath = "hdr-image-description-test.lua";
+    Core::compositor()->m_explicitConfigPath = "hdr-image-description-test.lua";
     Config::Supplementary::Jeremy::flushCachedCfgPath();
     Config::watcher() = makeUnique<Config::CConfigWatcher>();
     Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
@@ -112,7 +112,7 @@ void CHDRImageDescriptionTest::TearDown() {
     Config::animationTree().reset();
     Config::mgr().reset();
     Config::watcher().reset();
-    g_pCompositor.reset();
+    Core::compositor().reset();
     Event::bus().reset();
 
     Animation::mgr()        = std::move(m_previousAnimations);
@@ -121,9 +121,9 @@ void CHDRImageDescriptionTest::TearDown() {
     Config::watcher()       = std::move(m_previousWatcher);
     if (Config::mgr())
         CConfigValueBase::flushCaches();
-    g_pCompositor         = std::move(m_previousCompositor);
-    g_pEventLoopManager   = std::move(m_previousEventLoop);
-    g_pHyprRenderer       = std::move(m_previousRenderer);
+    Core::compositor()    = std::move(m_previousCompositor);
+    EventLoop::mgr()      = std::move(m_previousEventLoop);
+    Render::renderer()    = std::move(m_previousRenderer);
     Event::bus()          = std::move(m_previousEventBus);
     State::monitorState() = std::move(m_previousMonitors);
     Config::Supplementary::Jeremy::flushCachedCfgPath();
@@ -418,19 +418,19 @@ TEST_F(CHDRImageDescriptionTest, IdleColorRefreshDamagesEachOutputOnceWithoutPro
     ASSERT_FALSE(idle->m_damage.hasChanged());
 
     Aquamarine::SBackendImplementationOptions backend;
-    backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
-    g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
-    ASSERT_TRUE(g_pCompositor->m_aqBackend);
+    backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
+    Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
+    ASSERT_TRUE(Core::compositor()->m_aqBackend);
 
     const std::unique_ptr<wl_display, decltype(&wl_display_destroy)> display{wl_display_create(), wl_display_destroy};
     ASSERT_TRUE(display);
-    auto loop           = wl_display_get_event_loop(display.get());
-    g_pEventLoopManager = makeUnique<CEventLoopManager>(display.get(), loop);
-    auto previous       = std::move(refresher());
-    refresher()         = makeUnique<CPropRefresher>();
+    auto loop        = wl_display_get_event_loop(display.get());
+    EventLoop::mgr() = makeUnique<EventLoop::CEventLoopManager>(display.get(), loop);
+    auto previous    = std::move(refresher());
+    refresher()      = makeUnique<CPropRefresher>();
     Hyprutils::Utils::CScopeGuard                          cleanup([&] {
         refresher() = std::move(previous);
-        g_pEventLoopManager.reset();
+        EventLoop::mgr().reset();
     });
 
     const auto                                             mgr         = sc<Config::Lua::CConfigManager*>(Config::mgr().get());
@@ -447,14 +447,14 @@ TEST_F(CHDRImageDescriptionTest, IdleColorRefreshDamagesEachOutputOnceWithoutPro
     const auto& async = mgr->m_configValues.at("render.async_commit");
     lua_pushboolean(lua.get(), true);
     ASSERT_EQ(async->parse(lua.get()).errorCode, Config::Lua::PARSE_ERROR_OK);
-    g_pCompositor->m_wlDisplay = display.get();
-    auto previousPresentation  = std::move(PROTO::presentation);
-    PROTO::presentation        = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "color-refresh-test");
+    Core::compositor()->m_wlDisplay = display.get();
+    auto previousPresentation       = std::move(PROTO::presentation);
+    PROTO::presentation             = makeUnique<CPresentationProtocol>(&wp_presentation_interface, 2, "color-refresh-test");
     Hyprutils::Utils::CScopeGuard cleanupPresentation([&] {
         for (const auto& m : State::monitorState()->allMonitors())
             m->m_commitCoordinator->cancelPending();
-        PROTO::presentation        = std::move(previousPresentation);
-        g_pCompositor->m_wlDisplay = nullptr;
+        PROTO::presentation             = std::move(previousPresentation);
+        Core::compositor()->m_wlDisplay = nullptr;
     });
     for (const auto& m : {first, second}) {
         m->m_output->state->setContentType(DRM_MODE_CONTENT_TYPE_GAME);

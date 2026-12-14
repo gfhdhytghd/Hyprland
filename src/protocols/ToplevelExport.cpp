@@ -1,7 +1,7 @@
 #include "ToplevelExport.hpp"
 #include "../Compositor.hpp"
 #include "ForeignToplevelWlr.hpp"
-#include "../managers/screenshare/ScreenshareManager.hpp"
+#include "../screenshare/ScreenshareManager.hpp"
 #include "../helpers/Format.hpp"
 #include "../render/Renderer.hpp"
 
@@ -130,7 +130,7 @@ void CToplevelExportFrame::shareFrame(wl_resource* buffer, bool ignoreDamage) {
     const auto& PBUFFER = PBUFFERRES->m_buffer.lock();
 
     if (ignoreDamage)
-        g_pHyprRenderer->damageMonitor(m_session->monitor());
+        Render::renderer()->damageMonitor(m_session->monitor());
 
     auto error = m_frame->share(PBUFFER, {}, [this, ignoreDamage, self = m_self](eScreenshareResult result) {
         if (self.expired() || !good())

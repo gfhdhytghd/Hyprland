@@ -25,11 +25,11 @@
 #include <layout/target/WindowTarget.hpp>
 #include <pointer/PointerManager.hpp>
 #include <protocols/FractionalScale.hpp>
-#include <managers/fullscreen/FullscreenController.hpp>
-#include <managers/fullscreen/handler/FullscreenHandler.hpp>
+#include <fullscreen/FullscreenController.hpp>
+#include <fullscreen/handler/FullscreenHandler.hpp>
 #include <animation/WorkspaceAnimationController.hpp>
 #include <event/EventBus.hpp>
-#include <managers/eventLoop/EventLoopManager.hpp>
+#include <eventLoop/EventLoopManager.hpp>
 #include <output/Monitor.hpp>
 #include <output/MonitorWindowTransaction.hpp>
 #include <protocols/PresentationTime.hpp>
@@ -41,7 +41,7 @@
 #include <errorOverlay/Overlay.hpp>
 #include <notification/NotificationOverlay.hpp>
 #include <pointer/PointerManager.hpp>
-#include <managers/screenshare/ScreenshareManager.hpp>
+#include <screenshare/ScreenshareManager.hpp>
 #include <helpers/cm/OutputEncoding.hpp>
 #include <render/ElementRenderer.hpp>
 #include <render/Framebuffer.hpp>
@@ -304,9 +304,9 @@ SP<Render::IFramebuffer> CTransactionTestRenderer::createFB(const std::string&) 
 class CMonitorWindowTransactionTest : public ::testing::Test {
   protected:
     void SetUp() override {
-        m_previousCompositor         = std::move(g_pCompositor);
-        m_previousEventLoop          = std::move(g_pEventLoopManager);
-        m_previousRenderer           = std::move(g_pHyprRenderer);
+        m_previousCompositor         = std::move(Core::compositor());
+        m_previousEventLoop          = std::move(EventLoop::mgr());
+        m_previousRenderer           = std::move(Render::renderer());
         m_previousMonitors           = std::move(State::monitorState());
         m_previousWindows            = std::move(Desktop::windowState());
         m_previousFadeouts           = std::move(Desktop::fadingOutState());
@@ -315,43 +315,43 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
         m_previousConfig             = std::move(Config::mgr());
         m_previousAnimations         = std::move(Animation::mgr());
         m_previousTree               = std::move(Config::animationTree());
-        m_previousPositioner         = std::move(g_pDecorationPositioner);
+        m_previousPositioner         = std::move(Render::decorationPositioner());
         m_previousCompositorProtocol = std::move(PROTO::compositor);
         m_previousPresentation       = std::move(PROTO::presentation);
         m_previousXDG                = std::move(PROTO::xdgShell);
-        m_previousLayout             = std::move(g_layoutManager);
+        m_previousLayout             = std::move(Layout::mgr());
 
         Event::bus()              = makeUnique<Event::CEventBus>();
         Desktop::windowState()    = makeUnique<Desktop::CWindowState>();
         Desktop::fadingOutState() = makeUnique<Desktop::CFadingOutState>();
         State::monitorState()     = makeUnique<State::CMonitorStateTracker>();
-        g_pCompositor             = makeUnique<CCompositor>(true);
+        Core::compositor()        = makeUnique<Core::CCompositor>(true);
         Config::watcher()         = makeUnique<Config::CConfigWatcher>();
         Config::mgr()             = makeUnique<Config::Lua::CConfigManager>();
         CConfigValueBase::flushCaches();
         *CConfigValue<Config::INTEGER>("misc:transaction_timeout").ptr() = 50;
         // Create animations before the event loop so timer expiry cannot tick them.
-        Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
-        Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
-        g_pDecorationPositioner = makeUnique<CDecorationPositioner>();
-        g_layoutManager         = makeUnique<Layout::CLayoutManager>();
+        Animation::mgr()               = makeUnique<Animation::CHyprAnimationManager>();
+        Config::animationTree()        = makeUnique<Config::CAnimationTreeController>();
+        Render::decorationPositioner() = makeUnique<Render::CDecorationPositioner>();
+        Layout::mgr()                  = makeUnique<Layout::CLayoutManager>();
 
         m_display.reset(wl_display_create());
         ASSERT_TRUE(m_display);
-        g_pCompositor->m_wlDisplay    = m_display.get();
-        g_pCompositor->m_wlEventLoop  = wl_display_get_event_loop(m_display.get());
-        g_pCompositor->m_drm.fd       = -1;
-        g_pCompositor->m_instancePath = std::string(128, 'x');
-        m_previousSocket2             = std::move(IPC::Socket2::sock());
-        IPC::Socket2::sock()          = makeUnique<IPC::Socket2::CSocket2>();
+        Core::compositor()->m_wlDisplay    = m_display.get();
+        Core::compositor()->m_wlEventLoop  = wl_display_get_event_loop(m_display.get());
+        Core::compositor()->m_drm.fd       = -1;
+        Core::compositor()->m_instancePath = std::string(128, 'x');
+        m_previousSocket2                  = std::move(IPC::Socket2::sock());
+        IPC::Socket2::sock()               = makeUnique<IPC::Socket2::CSocket2>();
         Aquamarine::SBackendImplementationOptions backend;
-        backend.backendType        = Aquamarine::AQ_BACKEND_NULL;
-        g_pCompositor->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
-        ASSERT_TRUE(g_pCompositor->m_aqBackend);
-        g_pCompositor->m_sessionActive = false;
-        g_pEventLoopManager            = makeUnique<CEventLoopManager>(m_display.get(), g_pCompositor->m_wlEventLoop);
-        g_pHyprRenderer                = makeUnique<CTransactionTestRenderer>();
-        wl_event_source_timer_update(g_pHyprRenderer->m_cursorTicker, 0);
+        backend.backendType             = Aquamarine::AQ_BACKEND_NULL;
+        Core::compositor()->m_aqBackend = Aquamarine::CBackend::create({backend}, Aquamarine::SBackendOptions{});
+        ASSERT_TRUE(Core::compositor()->m_aqBackend);
+        Core::compositor()->m_sessionActive = false;
+        EventLoop::mgr()                    = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
+        Render::renderer()                  = makeUnique<CTransactionTestRenderer>();
+        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
         std::array<int, 2> sockets{-1, -1};
         ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
@@ -374,25 +374,25 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
             wl_display_destroy_clients(m_display.get());
         m_subsurfaces.clear();
         m_clients.clear();
-        IPC::Socket2::sock()    = std::move(m_previousSocket2);
-        PROTO::xdgShell         = std::move(m_previousXDG);
-        PROTO::presentation     = std::move(m_previousPresentation);
-        PROTO::compositor       = std::move(m_previousCompositorProtocol);
-        g_pHyprRenderer         = std::move(m_previousRenderer);
-        g_pDecorationPositioner = std::move(m_previousPositioner);
-        State::monitorState()   = std::move(m_previousMonitors);
-        Animation::mgr()        = std::move(m_previousAnimations);
-        Config::animationTree() = std::move(m_previousTree);
-        Config::mgr()           = std::move(m_previousConfig);
-        Config::watcher()       = std::move(m_previousWatcher);
+        IPC::Socket2::sock()           = std::move(m_previousSocket2);
+        PROTO::xdgShell                = std::move(m_previousXDG);
+        PROTO::presentation            = std::move(m_previousPresentation);
+        PROTO::compositor              = std::move(m_previousCompositorProtocol);
+        Render::renderer()             = std::move(m_previousRenderer);
+        Render::decorationPositioner() = std::move(m_previousPositioner);
+        State::monitorState()          = std::move(m_previousMonitors);
+        Animation::mgr()               = std::move(m_previousAnimations);
+        Config::animationTree()        = std::move(m_previousTree);
+        Config::mgr()                  = std::move(m_previousConfig);
+        Config::watcher()              = std::move(m_previousWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
-        g_pEventLoopManager       = std::move(m_previousEventLoop);
-        g_pCompositor             = std::move(m_previousCompositor);
+        EventLoop::mgr()          = std::move(m_previousEventLoop);
+        Core::compositor()        = std::move(m_previousCompositor);
         Event::bus()              = std::move(m_previousBus);
         Desktop::windowState()    = std::move(m_previousWindows);
         Desktop::fadingOutState() = std::move(m_previousFadeouts);
-        g_layoutManager           = std::move(m_previousLayout);
+        Layout::mgr()             = std::move(m_previousLayout);
     }
 
     PHLMONITOR makeMonitor() {
@@ -474,7 +474,7 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
     void stageDrag(SP<Layout::ITarget> target) {
         // Exercise the real release boundary without pointer input, hit testing, or layout setup.
         // The default invalid mode skips the input-specific drop hooks.
-        g_layoutManager->dragController()->m_target = target;
+        Layout::mgr()->dragController()->m_target = target;
     }
 
     SP<CGroup> makeDragGroup(PHLWINDOW first, PHLWINDOW second) {
@@ -522,13 +522,13 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
         window->m_geometryTransactionsBlocked = false;
     }
 
-    SP<CEventLoopTimer> timer(PHLMONITOR monitor) {
+    SP<EventLoop::CEventLoopTimer> timer(PHLMONITOR monitor) {
         return monitor->m_windowTransaction->m_timeout;
     }
 
     void expire(PHLMONITOR monitor) {
         timer(monitor)->updateTimeout(-1ms);
-        g_pEventLoopManager->onTimerFire();
+        EventLoop::mgr()->onTimerFire();
     }
 
     // A wl_subsurface of parent, the way wl_subcompositor.get_subsurface creates it.
@@ -595,15 +595,15 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
     Hyprutils::OS::CFileDescriptor                             m_socket;
     std::unique_ptr<wl_display, decltype(&wl_display_destroy)> m_display{nullptr, wl_display_destroy};
 
-    UP<CCompositor>                                            m_previousCompositor;
-    UP<CEventLoopManager>                                      m_previousEventLoop;
+    UP<Core::CCompositor>                                      m_previousCompositor;
+    UP<EventLoop::CEventLoopManager>                           m_previousEventLoop;
     UP<Render::IHyprRenderer>                                  m_previousRenderer;
     UP<Event::CEventBus>                                       m_previousBus;
     UP<Config::CConfigWatcher>                                 m_previousWatcher;
     UP<Config::IConfigManager>                                 m_previousConfig;
     UP<Animation::CHyprAnimationManager>                       m_previousAnimations;
     UP<Config::CAnimationTreeController>                       m_previousTree;
-    UP<CDecorationPositioner>                                  m_previousPositioner;
+    UP<Render::CDecorationPositioner>                          m_previousPositioner;
     UP<State::CMonitorStateTracker>                            m_previousMonitors;
     UP<CWLCompositorProtocol>                                  m_previousCompositorProtocol;
     UP<CPresentationProtocol>                                  m_previousPresentation;
@@ -730,7 +730,7 @@ class CWindowGeometryTest : public CMonitorWindowTransactionTest {
         window->m_workspace = workspace;
         window->windowTarget()->setSpaceGhost(workspace->space());
         window->windowTarget()->setFloatingInitial(false);
-        g_pDecorationPositioner->onWindowMap(window);
+        Render::decorationPositioner()->onWindowMap(window);
         window->presentation().invalidateBorderSize();
         window->presentation().updateDecorations();
         return window;
@@ -979,8 +979,8 @@ TEST_F(CWindowGeometryTest, LogicalBorderChangesRecalculateGapsEvenWhenPixelWidt
 }
 
 TEST_F(CWindowGeometryTest, CoveringScrollingMaximizedBorderChangesRefreshDeferredGaps) {
-    const auto                          WAS_SHUTTING_DOWN = g_pCompositor->m_isShuttingDown;
-    const Hyprutils::Utils::CScopeGuard RESTORE_SHUTDOWN([WAS_SHUTTING_DOWN] { g_pCompositor->m_isShuttingDown = WAS_SHUTTING_DOWN; });
+    const auto                          WAS_SHUTTING_DOWN = Core::compositor()->m_isShuttingDown;
+    const Hyprutils::Utils::CScopeGuard RESTORE_SHUTDOWN([WAS_SHUTTING_DOWN] { Core::compositor()->m_isShuttingDown = WAS_SHUTTING_DOWN; });
     m_monitor->m_scale = 0.5F;
     setGaps("general:gaps_in", {-1});
     const auto workspace = makeGeometryWorkspace();
@@ -988,7 +988,7 @@ TEST_F(CWindowGeometryTest, CoveringScrollingMaximizedBorderChangesRefreshDeferr
     const auto algorithm = workspace->space()->algorithm();
     algorithm->updateTiledAlgo(makeUnique<Layout::Tiled::CScrollingAlgorithm>());
     // The headless fixture has no input manager for fullscreen-handler teardown.
-    const Hyprutils::Utils::CScopeGuard SKIP_INPUT_TEARDOWN([] { g_pCompositor->m_isShuttingDown = true; });
+    const Hyprutils::Utils::CScopeGuard SKIP_INPUT_TEARDOWN([] { Core::compositor()->m_isShuttingDown = true; });
     auto&                               scrolling = *sc<Layout::Tiled::CScrollingAlgorithm*>(algorithm->tiledAlgo().get());
     scrolling.newTarget(window->windowTarget());
     const auto column = scrolling.dataFor(window->windowTarget())->column.lock();
@@ -1498,7 +1498,7 @@ TEST_F(CMonitorWindowTransactionTest, PartiallyReadyBatchStillAppliesAtTheOrigin
     commit(first, goal.size(), goal.size());
     EXPECT_EQ(appliedGoal(first), before);
     EXPECT_TRUE(timer(m_monitor)->passed());
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
     EXPECT_EQ(appliedGoal(first), goal);
     EXPECT_EQ(appliedGoal(second), goal);
     EXPECT_FALSE(timer(m_monitor)->armed());
@@ -1669,7 +1669,7 @@ TEST_F(CMonitorWindowTransactionTest, RequeueAndAdditionalWindowsDoNotRestartThe
     transaction.queue(first, latest);
     transaction.queue(second, other);
     EXPECT_TRUE(timer(m_monitor)->passed());
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
     EXPECT_EQ(appliedGoal(first), latest);
     EXPECT_EQ(appliedGoal(second), other);
 }
@@ -1778,8 +1778,8 @@ TEST_F(CMonitorWindowTransactionTest, DragReleaseConsumesMotionWarpBeforeDropGeo
             const auto peerBefore = appliedGoal(peer);
             transaction.queue(peer, drop);
 
-            ASSERT_TRUE(g_layoutManager->endDragTarget());
-            EXPECT_FALSE(g_layoutManager->dragController()->target());
+            ASSERT_TRUE(Layout::mgr()->endDragTarget());
+            EXPECT_FALSE(Layout::mgr()->dragController()->target());
             for (const auto& window : windows) {
                 EXPECT_FALSE(pending(window));
                 EXPECT_FALSE(ownedBy(window, m_monitor));
@@ -1814,15 +1814,15 @@ TEST_F(CMonitorWindowTransactionTest, ReentrantDragReleaseDoesNotFlushNewDropGeo
     group->target()->warpPositionSize();
 
     int  ended    = 0;
-    auto listener = g_layoutManager->dragController()->m_events.ended.listen([&] { ++ended; });
+    auto listener = Layout::mgr()->dragController()->m_events.ended.listen([&] { ++ended; });
     first->positionAnimation()->setCallbackOnEnd([&](auto) {
-        EXPECT_TRUE(g_layoutManager->endDragTarget());
+        EXPECT_TRUE(Layout::mgr()->endDragTarget());
         transaction.queue(second, drop);
     });
 
-    EXPECT_TRUE(g_layoutManager->endDragTarget());
+    EXPECT_TRUE(Layout::mgr()->endDragTarget());
     EXPECT_EQ(ended, 1);
-    EXPECT_FALSE(g_layoutManager->dragController()->target());
+    EXPECT_FALSE(Layout::mgr()->dragController()->target());
     EXPECT_TRUE(pending(second));
     EXPECT_EQ(appliedGoal(second), motion);
     EXPECT_EQ(second->geometricBox(IGeometric::GEOMETRIC_CURRENT), motion);
@@ -1983,7 +1983,7 @@ TEST_F(CMonitorWindowTransactionTest, DestructionDiscardsGoalsAndCancelsExternal
     EXPECT_FALSE(timeout->armed());
     EXPECT_FALSE(pending(window));
     EXPECT_EQ(window->geometricBox(IGeometric::GEOMETRIC_GOAL), before);
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
     EXPECT_EQ(appliedGoal(window), before);
 }
 
@@ -2117,7 +2117,7 @@ TEST_F(CMonitorWindowTransactionTest, IncomingWorkspaceAndBothTileSizesPublishTo
         commit(order == 1 ? second : first, {200, 300}, {200, 300});
         transaction.onPreRender();
         EXPECT_EQ(second->m_workspace, active);
-        EXPECT_FALSE(g_pHyprRenderer->shouldRenderWindow(second, m_monitor));
+        EXPECT_FALSE(Render::renderer()->shouldRenderWindow(second, m_monitor));
         EXPECT_EQ(first->size(IGeometric::GEOMETRIC_CURRENT), Vector2D(400, 300));
         transaction.onPostRender();
 
@@ -2126,7 +2126,7 @@ TEST_F(CMonitorWindowTransactionTest, IncomingWorkspaceAndBothTileSizesPublishTo
         else
             commit(order == 1 ? first : second, {200, 300}, {200, 300});
         transaction.onPreRender();
-        EXPECT_TRUE(g_pHyprRenderer->shouldRenderWindow(second, m_monitor));
+        EXPECT_TRUE(Render::renderer()->shouldRenderWindow(second, m_monitor));
         EXPECT_EQ(first->geometricBox(IGeometric::GEOMETRIC_CURRENT), firstGoal);
         EXPECT_EQ(second->geometricBox(IGeometric::GEOMETRIC_CURRENT), secondGoal);
         EXPECT_FLOAT_EQ(second->presentation().alphaValue(WINDOW_ALPHA_MOVE_FROM_WORKSPACE), 1.F);
@@ -2523,7 +2523,7 @@ TEST_F(CMonitorWindowTransactionTest, DisabledCloseWaitsForReplacementGeometryWi
             EXPECT_EQ(Desktop::fadingOutState()->fadeouts().size(), 1U);
             if (timeout) {
                 EXPECT_TRUE(timer(m_monitor)->passed());
-                g_pEventLoopManager->onTimerFire();
+                EventLoop::mgr()->onTimerFire();
             } else
                 commit(survivor, goal.size(), goal.size());
             EXPECT_FLOAT_EQ(fadeout->alpha(), 1.F);
@@ -2582,7 +2582,7 @@ TEST_F(CMonitorWindowTransactionTest, ConsecutiveClosesKeepTheirSnapshotsAndTheO
     EXPECT_TRUE(timer(m_monitor)->passed());
     EXPECT_FLOAT_EQ(firstFadeout->alpha(), 1.F);
     EXPECT_FLOAT_EQ(secondFadeout->alpha(), 1.F);
-    g_pEventLoopManager->onTimerFire();
+    EventLoop::mgr()->onTimerFire();
     EXPECT_EQ(appliedGoal(survivor), goal);
     EXPECT_TRUE(firstFadeout->done());
     EXPECT_TRUE(secondFadeout->done());
@@ -2681,7 +2681,7 @@ TEST_F(CMonitorWindowTransactionTest, AnimatedCloseHoldsCapturedGeometryBeforeSt
 }
 
 TEST_F(CMonitorWindowTransactionTest, CloseSnapshotAllocationRespectsTransactionEligibility) {
-    auto& renderer                        = sc<CTransactionTestRenderer&>(*g_pHyprRenderer);
+    auto& renderer                        = sc<CTransactionTestRenderer&>(*Render::renderer());
     renderer.m_observeSnapshotAllocations = true;
     m_monitor->m_size = m_monitor->m_pixelSize = m_monitor->m_transformedSize = {400, 300};
     const auto workspace                                                      = makeWorkspace(true);
@@ -2740,7 +2740,7 @@ TEST_F(CMonitorWindowTransactionTest, CloseSnapshotAllocationRespectsTransaction
 }
 
 TEST_F(CMonitorWindowTransactionTest, CloseSnapshotStillCapturesDuringDetachedBatchPublication) {
-    auto& renderer                        = sc<CTransactionTestRenderer&>(*g_pHyprRenderer);
+    auto& renderer                        = sc<CTransactionTestRenderer&>(*Render::renderer());
     renderer.m_observeSnapshotAllocations = true;
     m_monitor->m_size = m_monitor->m_pixelSize = m_monitor->m_transformedSize = {400, 300};
     const auto workspace                                                      = makeWorkspace(true);
@@ -3003,7 +3003,7 @@ class COutputColorStateTest : public CMonitorWindowTransactionTest {
     // with the cursor zoom renderMonitor samples first.
     void frame() {
         m_monitor->m_frameCursorZoom = m_monitor->m_cursorZoom->value();
-        sc<CTransactionTestRenderer&>(*g_pHyprRenderer).handleFullscreenSettings(m_monitor);
+        sc<CTransactionTestRenderer&>(*Render::renderer()).handleFullscreenSettings(m_monitor);
     }
 
     // What IHyprRenderer::renderMonitor does with the colour state when admission rejects the candidate after a scanout.
@@ -3364,10 +3364,10 @@ TEST_F(COutputColorStateTest, ConversionBypassFollowsTheZoomTheFrameSampled) {
     });
     const auto renderOnce = [this] {
         m_monitor->m_damage.rotate();
-        m_monitor->m_output->needsFrame = true;
-        g_pCompositor->m_sessionActive  = true;
-        g_pHyprRenderer->renderMonitor(m_monitor);
-        g_pCompositor->m_sessionActive = false;
+        m_monitor->m_output->needsFrame     = true;
+        Core::compositor()->m_sessionActive = true;
+        Render::renderer()->renderMonitor(m_monitor);
+        Core::compositor()->m_sessionActive = false;
     };
 
     // Zooming in during the pre-checks: the frame samples the new zoom, so the software cursor rules out the bypass.

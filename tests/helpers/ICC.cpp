@@ -415,9 +415,9 @@ class CICCReloadTest : public CICCProfileTest {
         CICCProfileTest::SetUp();
         m_directory = std::filesystem::current_path() / "verification" / ::testing::UnitTest::GetInstance()->current_test_info()->name();
         std::filesystem::create_directories(m_directory);
-        m_previousCompositor                = std::move(g_pCompositor);
-        g_pCompositor                       = makeUnique<CCompositor>(true);
-        g_pCompositor->m_explicitConfigPath = (m_directory / "hyprland.lua").string();
+        m_previousCompositor                     = std::move(Core::compositor());
+        Core::compositor()                       = makeUnique<Core::CCompositor>(true);
+        Core::compositor()->m_explicitConfigPath = (m_directory / "hyprland.lua").string();
         Config::Supplementary::Jeremy::flushCachedCfgPath();
         m_previousWatcher = std::move(Config::watcher());
         Config::watcher() = makeUnique<Config::CConfigWatcher>();
@@ -431,7 +431,7 @@ class CICCReloadTest : public CICCProfileTest {
         Config::watcher() = std::move(m_previousWatcher);
         if (Config::mgr())
             CConfigValueBase::flushCaches();
-        g_pCompositor = std::move(m_previousCompositor);
+        Core::compositor() = std::move(m_previousCompositor);
         Config::Supplementary::Jeremy::flushCachedCfgPath();
         std::filesystem::remove_all(m_directory);
         CICCProfileTest::TearDown();
@@ -440,7 +440,7 @@ class CICCReloadTest : public CICCProfileTest {
     void                       saveCachedProfile(const std::filesystem::path& path, SImageDescription& previous);
 
     std::filesystem::path      m_directory;
-    UP<CCompositor>            m_previousCompositor;
+    UP<Core::CCompositor>      m_previousCompositor;
     UP<Config::IConfigManager> m_previousConfig;
     UP<Config::CConfigWatcher> m_previousWatcher;
 };

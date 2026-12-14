@@ -15,12 +15,12 @@ CGLFramebuffer::CGLFramebuffer() : IFramebuffer(), m_tempBuf(true) {}
 CGLFramebuffer::CGLFramebuffer(const std::string& name) : IFramebuffer(name), m_tempBuf(true) {}
 
 bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
-    g_pHyprOpenGL->makeEGLCurrent();
-    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
+    Render::GL::gl()->makeEGLCurrent();
+    CFramebufferBindingGuard bindings{Render::GL::gl()};
     m_tempBuf = false;
 
     const auto format = getPixelFormatFromDRM(drmFormat);
-    if (g_pHyprOpenGL->isLegacy() &&
+    if (Render::GL::gl()->isLegacy() &&
         (!format || (format->glFormat != GL_RGBA && format->glFormat != GL_RGB && format->glFormat != GL_BGRA_EXT) ||
          (format->glType != GL_UNSIGNED_BYTE && format->glType != GL_UNSIGNED_SHORT_5_6_5))) {
         LOG(Log::ERR, "Framebuffer format {} is unavailable on GLES2", drmFormat);
@@ -28,7 +28,7 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     }
 
     if (!m_tex) {
-        m_tex = g_pHyprRenderer->createTexture();
+        m_tex = Render::renderer()->createTexture();
         m_tex->allocate({w, h}, drmFormat);
         m_tex->bind();
         m_tex->setTexParameter(GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -43,32 +43,32 @@ bool CGLFramebuffer::internalAlloc(int w, int h, uint32_t drmFormat) {
     }
 
     m_tex->bind();
-    glTexImage2D(GL_TEXTURE_2D, 0, g_pHyprOpenGL->textureInternalFormat(format), w, h, 0, format->glFormat, format->glType, nullptr);
-    g_pHyprOpenGL->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
+    glTexImage2D(GL_TEXTURE_2D, 0, Render::GL::gl()->textureInternalFormat(format), w, h, 0, format->glFormat, format->glType, nullptr);
+    Render::GL::gl()->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_tex->m_texID, 0);
 
-    if (m_mirrorTex && !g_pHyprOpenGL->isLegacy()) {
+    if (m_mirrorTex && !Render::GL::gl()->isLegacy()) {
         const auto format = getPixelFormatFromDRM(m_mirrorTex->m_drmFormat);
         m_mirrorTex->bind();
-        glTexImage2D(GL_TEXTURE_2D, 0, g_pHyprOpenGL->textureInternalFormat(format), w, h, 0, format->glFormat, format->glType, nullptr);
-        g_pHyprOpenGL->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
+        glTexImage2D(GL_TEXTURE_2D, 0, Render::GL::gl()->textureInternalFormat(format), w, h, 0, format->glFormat, format->glType, nullptr);
+        Render::GL::gl()->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, m_mirrorTex->m_texID, 0);
         GLenum drawBuffers[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
         glDrawBuffers(2, drawBuffers);
-    } else if (!g_pHyprOpenGL->isLegacy()) { // GLES2 has a single color attachment and no glDrawBuffers
+    } else if (!Render::GL::gl()->isLegacy()) { // GLES2 has a single color attachment and no glDrawBuffers
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0);
         GLenum drawBuffers[] = {GL_COLOR_ATTACHMENT0};
         glDrawBuffers(1, drawBuffers);
     }
 
-    if (!g_pHyprOpenGL->isLegacy() && m_stencilTex && m_stencilTex->ok()) {
+    if (!Render::GL::gl()->isLegacy() && m_stencilTex && m_stencilTex->ok()) {
         m_stencilTex->bind();
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, w, h, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, m_stencilTex->m_texID, 0);
 
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
-    } else if (!g_pHyprOpenGL->isLegacy())
+    } else if (!Render::GL::gl()->isLegacy())
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, GL_NONE, 0);
 
     auto status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -98,16 +98,16 @@ void CGLFramebuffer::bind() {
     // that means its a temp buffer that we have to raw bind and not change the viewport.
     // the temp buffer code binds this fb to add attachments themself
     if (m_tempBuf) {
-        if (g_pHyprOpenGL)
-            g_pHyprOpenGL->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
+        if (Render::GL::gl())
+            Render::GL::gl()->bindFramebuffer(GL_FRAMEBUFFER, m_fb);
         else
             glBindFramebuffer(GL_FRAMEBUFFER, m_fb);
         return;
     }
 
-    if (g_pHyprOpenGL) {
-        g_pHyprOpenGL->bindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fb);
-        g_pHyprOpenGL->setViewport(0, 0, m_size.x, m_size.y);
+    if (Render::GL::gl()) {
+        Render::GL::gl()->bindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fb);
+        Render::GL::gl()->setViewport(0, 0, m_size.x, m_size.y);
     } else {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fb);
         glViewport(0, 0, m_size.x, m_size.y);
@@ -115,8 +115,8 @@ void CGLFramebuffer::bind() {
 }
 
 void CGLFramebuffer::unbind() {
-    if (g_pHyprOpenGL)
-        g_pHyprOpenGL->bindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    if (Render::GL::gl())
+        Render::GL::gl()->bindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     else
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 }
@@ -125,10 +125,10 @@ void CGLFramebuffer::release() {
     if (m_fbAllocated) {
         // Deletion detaches attachments without binding this framebuffer. Once the
         // backend is gone, EGL teardown already owns the remaining GL resources.
-        if (g_pHyprOpenGL) {
-            g_pHyprOpenGL->makeEGLCurrent();
+        if (Render::GL::gl()) {
+            Render::GL::gl()->makeEGLCurrent();
             glDeleteFramebuffers(1, &m_fb);
-            g_pHyprOpenGL->onFramebufferDeleted(m_fb);
+            Render::GL::gl()->onFramebufferDeleted(m_fb);
         }
 
         m_fbAllocated = false;
@@ -209,9 +209,9 @@ bool CGLFramebuffer::readPixels(CHLBufferReference buffer, uint32_t offsetX, uin
         return false;
     }
 
-    g_pHyprOpenGL->makeEGLCurrent();
-    CFramebufferBindingGuard bindings{g_pHyprOpenGL};
-    g_pHyprOpenGL->bindFramebuffer(GL_READ_FRAMEBUFFER, getFBID());
+    Render::GL::gl()->makeEGLCurrent();
+    CFramebufferBindingGuard bindings{Render::GL::gl()};
+    Render::GL::gl()->bindFramebuffer(GL_READ_FRAMEBUFFER, getFBID());
 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
@@ -234,7 +234,7 @@ bool CGLFramebuffer::readPixels(CHLBufferReference buffer, uint32_t offsetX, uin
     } else if (glFormat == GL_RGBA)
         glFormat = GL_BGRA_EXT;
 
-    if (g_pHyprOpenGL->isLegacy()) {
+    if (Render::GL::gl()->isLegacy()) {
         // Only RGBA/UNSIGNED_BYTE readback is guaranteed on GLES2.
         if (PFORMAT->glType != GL_UNSIGNED_BYTE || PFORMAT->bytesPerBlock != 4 || (glFormat != GL_RGBA && glFormat != GL_BGRA_EXT)) {
             glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -285,10 +285,10 @@ bool CGLFramebuffer::readPixelsRGBA8(std::span<uint8_t> destination) {
     if (!isAllocated() || destination.size() < sc<size_t>(m_size.x) * sc<size_t>(m_size.y) * 4)
         return false;
 
-    g_pHyprOpenGL->makeEGLCurrent();
-    const CFramebufferBindingGuard bindings{g_pHyprOpenGL};
-    g_pHyprOpenGL->bindFramebuffer(GL_READ_FRAMEBUFFER, getFBID());
-    if (g_pHyprOpenGL->isLegacy()) { // GLES2 only has the pack alignment
+    Render::GL::gl()->makeEGLCurrent();
+    const CFramebufferBindingGuard bindings{Render::GL::gl()};
+    Render::GL::gl()->bindFramebuffer(GL_READ_FRAMEBUFFER, getFBID());
+    if (Render::GL::gl()->isLegacy()) { // GLES2 only has the pack alignment
         GLint packAlignment = 0;
         glGetIntegerv(GL_PACK_ALIGNMENT, &packAlignment);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -333,7 +333,7 @@ void CGLFramebuffer::invalidate(const std::vector<GLenum>& attachments) {
         return;
 
     static const auto PFBINVALIDATE = CConfigValue<Config::INTEGER>("debug:invalidate_buffers");
-    if (*PFBINVALIDATE && !g_pHyprOpenGL->isLegacy())
+    if (*PFBINVALIDATE && !Render::GL::gl()->isLegacy())
         glInvalidateFramebuffer(GL_FRAMEBUFFER, attachments.size(), attachments.data());
 
     // m_cleared tracks the color attachment only, see clearAfterInvalidation()
@@ -347,6 +347,6 @@ void CGLFramebuffer::clearAfterInvalidation() {
 
     m_cleared = true;
     glClearColor(0, 0, 0, 0);
-    g_pHyprOpenGL->disableScissor();
+    Render::GL::gl()->disableScissor();
     glClear(GL_COLOR_BUFFER_BIT);
 }

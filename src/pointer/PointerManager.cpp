@@ -12,15 +12,15 @@
 #include "../protocols/core/Seat.hpp"
 #include "../protocols/InputCapture.hpp"
 #include "debug/log/Logger.hpp"
-#include "../managers/eventLoop/EventLoopManager.hpp"
+#include "../eventLoop/EventLoopManager.hpp"
 #include "../render/pass/ClearPassElement.hpp"
 #include "../render/pass/TexPassElement.hpp"
-#include "../managers/input/InputManager.hpp"
+#include "../input/InputManager.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/OpenGL.hpp"
 #include "../render/gl/GLFramebuffer.hpp"
 #include "../desktop/state/FocusState.hpp"
-#include "../managers/SeatManager.hpp"
+#include "../seat/SeatManager.hpp"
 #include "../helpers/time/Time.hpp"
 #include "../helpers/Drm.hpp"
 #include "../event/EventBus.hpp"
@@ -92,10 +92,10 @@ CPointerManager::CPointerManager() {
 
     // added fires on every (re)enable, these must only be registered once per monitor
     m_hooks.monitorNew = Event::bus()->m_events.monitor.newMon.listen([this](PHLMONITOR monitor) {
-        monitor->m_events.modeChanged.listenStatic([this] { g_pEventLoopManager->doLater([this]() { onMonitorLayoutChange(); }); });
-        monitor->m_events.disconnect.listenStatic([this] { g_pEventLoopManager->doLater([this]() { onMonitorLayoutChange(); }); });
+        monitor->m_events.modeChanged.listenStatic([this] { EventLoop::mgr()->doLater([this]() { onMonitorLayoutChange(); }); });
+        monitor->m_events.disconnect.listenStatic([this] { EventLoop::mgr()->doLater([this]() { onMonitorLayoutChange(); }); });
         monitor->m_events.destroy.listenStatic([this] {
-            if (g_pCompositor && !g_pCompositor->m_isShuttingDown)
+            if (Core::compositor() && !Core::compositor()->m_isShuttingDown)
                 std::erase_if(m_monitorStates, [](const auto& other) { return other->monitor.expired(); });
         });
     });
@@ -153,12 +153,12 @@ bool CPointerManager::isCursorOn(const SP<SMonitorPointerState>& state) {
 
 bool CPointerManager::softwareLockedFor(PHLMONITOR mon) {
     auto const state = stateFor(mon);
-    return state->softwareLocks > 0 || (state->hardwareFailed && isCursorOn(state) && g_pHyprRenderer->shouldRenderCursor());
+    return state->softwareLocks > 0 || (state->hardwareFailed && isCursorOn(state) && Render::renderer()->shouldRenderCursor());
 }
 
 bool CPointerManager::hasVisibleHWCursor(PHLMONITOR pMonitor) {
     auto const state = stateFor(pMonitor);
-    return state->softwareLocks == 0 && !state->hardwareFailed && hasCursor() && g_pHyprRenderer->shouldRenderCursor();
+    return state->softwareLocks == 0 && !state->hardwareFailed && hasCursor() && Render::renderer()->shouldRenderCursor();
 }
 
 Vector2D CPointerManager::position() {
@@ -404,7 +404,7 @@ void CPointerManager::resetCursorImage(bool apply) {
 
 void CPointerManager::updateCursorBackend() {
     // without a renderer (e.g. in unit tests) no render pass can be active
-    if (g_pHyprRenderer && g_pHyprRenderer->context().active()) {
+    if (Render::renderer() && Render::renderer()->context().active()) {
         onMonitorImageDescriptionChanged();
         return;
     }
@@ -579,7 +579,7 @@ void CPointerManager::onMonitorImageDescriptionChanged() {
         return;
 
     // Monitor rules may still be applying, or a render pass may be active.
-    m_pendingCursorUpdate = g_pEventLoopManager->doLaterLock([this] {
+    m_pendingCursorUpdate = EventLoop::mgr()->doLaterLock([this] {
         m_pendingCursorUpdate.reset();
         damageIfSoftware();
         updateCursorBackend();
@@ -588,7 +588,7 @@ void CPointerManager::onMonitorImageDescriptionChanged() {
 }
 
 SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager::SMonitorPointerState> state, SP<Render::ITexture> texture) {
-    if (g_pHyprRenderer->context().active())
+    if (Render::renderer()->context().active())
         return nullptr;
 
     auto        maxSize    = state->monitor->m_output->cursorPlaneSize();
@@ -597,7 +597,7 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
 
     static auto PCPUBUFFER = CConfigValue<Config::INTEGER>("cursor:use_cpu_buffer");
 
-    const bool  shouldUseCpuBuffer = *PCPUBUFFER == 1 || (*PCPUBUFFER != 0 && g_pHyprRenderer->isNvidia());
+    const bool  shouldUseCpuBuffer = *PCPUBUFFER == 1 || (*PCPUBUFFER != 0 && Render::renderer()->isNvidia());
 
     if (maxSize == Vector2D{} || cursorSize.x <= 0 || cursorSize.y <= 0) {
         LOG(Log::TRACE, "hardware cursor has zero max size {}, current {}", maxSize, cursorSize);
@@ -737,12 +737,12 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
     if (shouldUseCpuBuffer) {
         // Never import/render into the cursor BO: NVIDIA needs the dumb-buffer path.
         if (!state->cpuCopyFB)
-            state->cpuCopyFB = g_pHyprRenderer->createFB("CPU cursor colour conversion");
+            state->cpuCopyFB = Render::renderer()->createFB("CPU cursor colour conversion");
         FB = state->cpuCopyFB;
         if (!FB || !FB->alloc(maxSize.x, maxSize.y, DRM_FORMAT_ABGR8888))
             return nullptr;
     } else {
-        auto RBO = g_pHyprRenderer->getOrCreateRenderbuffer(buf, state->monitor->m_cursorSwapchain->currentOptions().format);
+        auto RBO = Render::renderer()->getOrCreateRenderbuffer(buf, state->monitor->m_cursorSwapchain->currentOptions().format);
         if (!RBO) {
             LOG(Log::TRACE, "Failed to create cursor RB with format {}, mod {}", buf->dmabuf().format, buf->dmabuf().modifier);
             return nullptr;
@@ -753,29 +753,29 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
     FB->setImageDescription(PLANE_DESCRIPTION);
 
     CRegion damageRegion = {0, 0, INT_MAX, INT_MAX};
-    if (!g_pHyprRenderer->beginFullFakeRender(state->monitor.lock(), damageRegion, FB))
+    if (!Render::renderer()->beginFullFakeRender(state->monitor.lock(), damageRegion, FB))
         return nullptr;
     bool                      finishing = false;
     const Render::CScopeGuard cleanup([&] {
         if (!finishing)
-            g_pHyprRenderer->abortRender();
+            Render::renderer()->abortRender();
     });
-    auto&                     ctx = g_pHyprRenderer->context();
+    auto&                     ctx = Render::renderer()->context();
     ctx.m_data.fbSize             = FB->m_size;
-    g_pHyprRenderer->setProjectionType(ctx, Render::RPT_FB);
+    Render::renderer()->setProjectionType(ctx, Render::RPT_FB);
     ctx.m_data.transformDamage = true;
-    g_pHyprRenderer->startRenderPass(ctx);
-    g_pHyprRenderer->draw(ctx, CClearPassElement::SClearData{{0.F, 0.F, 0.F, 0.F}});
+    Render::renderer()->startRenderPass(ctx);
+    Render::renderer()->draw(ctx, CClearPassElement::SClearData{{0.F, 0.F, 0.F, 0.F}});
 
     CBox xbox = {{}, image.outputSize(state->monitor->m_scale)};
     LOG(Log::TRACE, "[pointer] monitor: {}, size: {}, hw buf: {}, scale: {:.2f}, monscale: {:.2f}, xbox: {}", state->monitor->m_name, image.size, cursorSize, image.scale,
         state->monitor->m_scale, xbox.size());
 
-    g_pHyprRenderer->draw(
+    Render::renderer()->draw(
         ctx, CTexPassElement::SRenderData{.tex = texture, .box = xbox, .surface = m_currentCursorImage.surface ? m_currentCursorImage.surface->resource() : nullptr}, damageRegion);
 
     finishing = true;
-    g_pHyprRenderer->endRender();
+    Render::renderer()->endRender();
 
     if (shouldUseCpuBuffer) {
         const auto GLFB = dynamicPointerCast<Render::GL::CGLFramebuffer>(FB);
@@ -792,7 +792,7 @@ SP<Aquamarine::IBuffer> CPointerManager::renderHWCursorBuffer(SP<CPointerManager
         if (!data || fmt != DRM_FORMAT_ARGB8888 || !packCursorARGB8888(state->cpuReadback, {data, size}, maxSize.x, maxSize.y, DMABUF.strides[0]))
             return nullptr;
     } else if (state->monitor->m_output->getBackend()->type() == Aquamarine::AQ_BACKEND_WAYLAND)
-        g_pHyprRenderer->submitImplicitSync(); // The host samples the shared buffer once.
+        Render::renderer()->submitImplicitSync(); // The host samples the shared buffer once.
 
     return buf;
 }
@@ -973,7 +973,7 @@ void CPointerManager::warpTo(const Vector2D& logical) {
 
     m_pointerPos = closestValid(logical);
 
-    if (!g_pInputManager->isLocked()) {
+    if (!Input::mgr()->isLocked()) {
         recheckEnteredOutputs();
         onCursorMoved();
     }
@@ -985,7 +985,7 @@ void CPointerManager::move(const Vector2D& deltaLogical) {
     const auto oldPos = m_pointerPos;
     auto       newPos = oldPos + Vector2D{std::isnan(deltaLogical.x) ? 0.0 : deltaLogical.x, std::isnan(deltaLogical.y) ? 0.0 : deltaLogical.y};
 
-    if (!g_pInputManager->isLocked())
+    if (!Input::mgr()->isLocked())
         PROTO::inputCapture->motion(newPos, deltaLogical);
 
     if (PROTO::inputCapture->isCaptured())
@@ -1126,7 +1126,7 @@ CPointerManager::SCursorImageData& CPointerManager::cursorImageForMonitor(PHLMON
 SP<Render::ITexture> CPointerManager::cursorTextureForImage(SCursorImageData& image) {
     if (image.pBuffer) {
         if (!image.bufferTex)
-            image.bufferTex = g_pHyprRenderer->createTexture(image.pBuffer, true);
+            image.bufferTex = Render::renderer()->createTexture(image.pBuffer, true);
         return image.bufferTex;
     }
 
@@ -1146,70 +1146,70 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
 
     listener->destroy = pointer->m_events.destroy.listen([this] { detachPointer(nullptr); });
     listener->motion  = pointer->m_pointerEvents.motion.listen([](const IPointer::SMotionEvent& event) {
-        g_pInputManager->onMouseMoved(event);
+        Input::mgr()->onMouseMoved(event);
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->motionAbsolute = pointer->m_pointerEvents.motionAbsolute.listen([](const IPointer::SMotionAbsoluteEvent& event) {
-        g_pInputManager->onMouseWarp(event);
+        Input::mgr()->onMouseWarp(event);
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->button = pointer->m_pointerEvents.button.listen([weak = WP<IPointer>(pointer)](const IPointer::SButtonEvent& event) {
-        g_pInputManager->onMouseButton(event, weak.lock());
+        Input::mgr()->onMouseButton(event, weak.lock());
         PROTO::idle->onActivity();
     });
 
     listener->axis  = pointer->m_pointerEvents.axis.listen([weak = WP<IPointer>(pointer)](const IPointer::SAxisEvent& event) {
-        g_pInputManager->onMouseWheel(event, weak.lock());
+        Input::mgr()->onMouseWheel(event, weak.lock());
         PROTO::idle->onActivity();
     });
-    listener->frame = pointer->m_pointerEvents.frame.listen([] { g_pInputManager->onPointerFrame(); });
+    listener->frame = pointer->m_pointerEvents.frame.listen([] { Input::mgr()->onPointerFrame(); });
 
     listener->swipeBegin = pointer->m_pointerEvents.swipeBegin.listen([](const IPointer::SSwipeBeginEvent& event) {
-        g_pInputManager->onSwipeBegin(event);
+        Input::mgr()->onSwipeBegin(event);
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->swipeEnd = pointer->m_pointerEvents.swipeEnd.listen([](const IPointer::SSwipeEndEvent& event) {
-        g_pInputManager->onSwipeEnd(event);
+        Input::mgr()->onSwipeEnd(event);
         PROTO::idle->onActivity();
     });
 
     listener->swipeUpdate = pointer->m_pointerEvents.swipeUpdate.listen([](const IPointer::SSwipeUpdateEvent& event) {
-        g_pInputManager->onSwipeUpdate(event);
+        Input::mgr()->onSwipeUpdate(event);
         PROTO::idle->onActivity();
     });
 
     listener->pinchBegin = pointer->m_pointerEvents.pinchBegin.listen([](const IPointer::SPinchBeginEvent& event) {
-        g_pInputManager->onPinchBegin(event);
+        Input::mgr()->onPinchBegin(event);
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->pinchEnd = pointer->m_pointerEvents.pinchEnd.listen([](const IPointer::SPinchEndEvent& event) {
-        g_pInputManager->onPinchEnd(event);
+        Input::mgr()->onPinchEnd(event);
 
         PROTO::idle->onActivity();
     });
 
     listener->pinchUpdate = pointer->m_pointerEvents.pinchUpdate.listen([](const IPointer::SPinchUpdateEvent& event) {
-        g_pInputManager->onPinchUpdate(event);
+        Input::mgr()->onPinchUpdate(event);
 
         PROTO::idle->onActivity();
     });
@@ -1241,27 +1241,27 @@ void CPointerManager::attachTouch(SP<ITouch> touch) {
     listener->destroy = touch->m_events.destroy.listen([this] { detachTouch(nullptr); });
 
     listener->down = touch->m_touchEvents.down.listen([](const ITouch::SDownEvent& event) {
-        g_pInputManager->onTouchDown(event);
+        Input::mgr()->onTouchDown(event);
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->up = touch->m_touchEvents.up.listen([weak = WP<ITouch>(touch)](const ITouch::SUpEvent& event) {
-        g_pInputManager->onTouchUp(event, weak.lock());
+        Input::mgr()->onTouchUp(event, weak.lock());
         PROTO::idle->onActivity();
     });
 
     listener->motion = touch->m_touchEvents.motion.listen([weak = WP<ITouch>(touch)](const ITouch::SMotionEvent& event) {
-        g_pInputManager->onTouchMove(event, weak.lock());
+        Input::mgr()->onTouchMove(event, weak.lock());
         PROTO::idle->onActivity();
     });
 
-    listener->cancel = touch->m_touchEvents.cancel.listen([weak = WP<ITouch>(touch)](const ITouch::SCancelEvent& event) { g_pInputManager->onTouchCancel(event, weak.lock()); });
+    listener->cancel = touch->m_touchEvents.cancel.listen([weak = WP<ITouch>(touch)](const ITouch::SCancelEvent& event) { Input::mgr()->onTouchCancel(event, weak.lock()); });
 
-    listener->frame = touch->m_touchEvents.frame.listen([] { g_pSeatManager->sendTouchFrame(); });
+    listener->frame = touch->m_touchEvents.frame.listen([] { Seat::mgr()->sendTouchFrame(); });
 
     LOG(Log::DEBUG, "Attached touch {} to global", touch->m_hlName);
 }
@@ -1280,19 +1280,19 @@ void CPointerManager::attachTablet(SP<CTablet> tablet) {
     listener->destroy = tablet->m_events.destroy.listen([this] { detachTablet(nullptr); });
 
     listener->axis = tablet->m_tabletEvents.axis.listen([](const CTablet::SAxisEvent& event) {
-        g_pInputManager->onTabletAxis(event);
+        Input::mgr()->onTabletAxis(event);
 
         if (!event.tablet->m_enabled)
             return;
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->proximity = tablet->m_tabletEvents.proximity.listen([](const CTablet::SProximityEvent& event) {
-        g_pInputManager->onTabletProximity(event);
+        Input::mgr()->onTabletProximity(event);
 
         if (!event.tablet->m_enabled)
             return;
@@ -1301,19 +1301,19 @@ void CPointerManager::attachTablet(SP<CTablet> tablet) {
     });
 
     listener->tip = tablet->m_tabletEvents.tip.listen([](const CTablet::STipEvent& event) {
-        g_pInputManager->onTabletTip(event);
+        Input::mgr()->onTabletTip(event);
 
         if (!event.tablet->m_enabled)
             return;
 
         PROTO::idle->onActivity();
 
-        if (!g_pCompositor->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
             Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     listener->button = tablet->m_tabletEvents.button.listen([](const CTablet::SButtonEvent& event) {
-        g_pInputManager->onTabletButton(event);
+        Input::mgr()->onTabletButton(event);
 
         if (!event.tablet->m_enabled)
             return;
@@ -1347,7 +1347,7 @@ void CPointerManager::damageCursor(PHLMONITOR pMonitor, bool skipFrameSchedule) 
         if (b.empty())
             return;
 
-        g_pHyprRenderer->damageBox(b, skipFrameSchedule);
+        Render::renderer()->damageBox(b, skipFrameSchedule);
 
         return;
     }

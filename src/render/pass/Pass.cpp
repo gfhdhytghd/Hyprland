@@ -7,8 +7,8 @@
 #include "../../Compositor.hpp"
 #include "../../config/ConfigValue.hpp"
 #include "../../desktop/view/WLSurface.hpp"
-#include "../../managers/SeatManager.hpp"
-#include "../../managers/eventLoop/EventLoopManager.hpp"
+#include "../../seat/SeatManager.hpp"
+#include "../../eventLoop/EventLoopManager.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../protocols/core/Compositor.hpp"
@@ -196,9 +196,9 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         m_debugData = {false};
     else if (*PDEBUGPASS && !m_debugData.present) {
         m_debugData.present           = true;
-        m_debugData.keyboardFocusText = g_pHyprRenderer->renderText("keyboard", Colors::WHITE, 12);
-        m_debugData.pointerFocusText  = g_pHyprRenderer->renderText("pointer", Colors::WHITE, 12);
-        m_debugData.lastWindowText    = g_pHyprRenderer->renderText("lastWindow", Colors::WHITE, 12);
+        m_debugData.keyboardFocusText = Render::renderer()->renderText("keyboard", Colors::WHITE, 12);
+        m_debugData.pointerFocusText  = Render::renderer()->renderText("pointer", Colors::WHITE, 12);
+        m_debugData.lastWindowText    = Render::renderer()->renderText("lastWindow", Colors::WHITE, 12);
     }
 
     // precompute the expanded live blur region for simplify() to use
@@ -206,17 +206,17 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     if (willBlur && !*PDEBUGPASS) {
         // save a copy for simplify's occlusion test before we mutate for damage expansion
         liveBlurRegion = blurRegion.copy();
-        g_pHyprRenderer->expandBlurDamage(liveBlurRegion, 2.F);
+        Render::renderer()->expandBlurDamage(liveBlurRegion, 2.F);
 
         blurRegion.intersect(m_damage);
-        g_pHyprRenderer->expandBlurDamage(blurRegion);
+        Render::renderer()->expandBlurDamage(blurRegion);
 
         ctx.m_data.finalDamage = blurRegion.copy().add(m_damage);
 
         // FIXME: why does this break on * 1.F ?
         // used to work when we expand all the damage... I think? Well, before pass.
         // moving a window over blur shows the edges being wonk.
-        g_pHyprRenderer->expandBlurDamage(blurRegion, 1.5F);
+        Render::renderer()->expandBlurDamage(blurRegion, 1.5F);
 
         m_damage = blurRegion.copy().add(m_damage);
     } else
@@ -239,7 +239,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     if (m_passElements.empty())
         return {};
 
-    const bool providerIsAnimated = g_pHyprRenderer->blurProviderIsAnimated(ctx);
+    const bool providerIsAnimated = Render::renderer()->blurProviderIsAnimated(ctx);
     CRegion    animatedBlurDamage;
     bool       usesPrecomputedBlur = false;
 
@@ -250,7 +250,7 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
         }
 
         ctx.m_data.damage = el.elementDamage;
-        g_pHyprRenderer->draw(ctx, el.element, el.elementDamage);
+        Render::renderer()->draw(ctx, el.element, el.elementDamage);
 
         if (!providerIsAnimated || (!el.element->needsLiveBlurCached && !el.element->needsPrecomputeBlurCached))
             continue;
@@ -268,14 +268,14 @@ CRegion CRenderPass::render(CRenderContext& ctx, const CRegion& damage_) {
     }
 
     animatedBlurDamage.intersect(CBox{{}, pMonitor->m_transformedSize});
-    g_pHyprRenderer->scheduleFrameForAnimatedBlur(ctx, animatedBlurDamage, usesPrecomputedBlur);
+    Render::renderer()->scheduleFrameForAnimatedBlur(ctx, animatedBlurDamage, usesPrecomputedBlur);
 
     if (*PDEBUGPASS) {
         renderDebugData(ctx);
         if (!ctx.readOnlyEffects())
-            g_pEventLoopManager->doLater([] {
+            EventLoop::mgr()->doLater([] {
                 for (auto& m : State::monitorState()->monitors()) {
-                    g_pHyprRenderer->damageMonitor(m);
+                    Render::renderer()->damageMonitor(m);
                 }
             });
     }
@@ -288,10 +288,10 @@ void CRenderPass::renderDebugData(CRenderContext& ctx) {
     const auto pMonitor = ctx.m_data.pMonitor;
     CBox       box      = {{}, pMonitor->m_transformedSize};
     for (const auto& rg : m_occludedRegions) {
-        g_pHyprRenderer->draw(ctx, CRectPassElement::SRectData{.box = box, .color = Colors::RED.modifyA(0.1F)}, rg);
+        Render::renderer()->draw(ctx, CRectPassElement::SRectData{.box = box, .color = Colors::RED.modifyA(0.1F)}, rg);
     }
 
-    g_pHyprRenderer->draw(ctx, CRectPassElement::SRectData{.box = box, .color = Colors::GREEN.modifyA(0.1F)}, m_totalLiveBlurRegion);
+    Render::renderer()->draw(ctx, CRectPassElement::SRectData{.box = box, .color = Colors::GREEN.modifyA(0.1F)}, m_totalLiveBlurRegion);
 
     std::unordered_map<CWLSurfaceResource*, float> offsets;
 
@@ -314,7 +314,7 @@ void CRenderPass::renderDebugData(CRenderContext& ctx) {
         if (box.intersection(CBox{{}, pMonitor->m_size}).empty())
             return;
 
-        g_pHyprRenderer->draw(ctx, CRectPassElement::SRectData{.box = box, .color = color}, m_damage);
+        Render::renderer()->draw(ctx, CRectPassElement::SRectData{.box = box, .color = color}, m_damage);
 
         if (offsets.contains(surface.get()))
             box.translate(Vector2D{0.F, offsets[surface.get()]});
@@ -323,31 +323,31 @@ void CRenderPass::renderDebugData(CRenderContext& ctx) {
 
         box = {box.pos(), texture->m_size};
 
-        g_pHyprRenderer->draw(ctx,
-                              CRectPassElement::SRectData{
-                                  .box   = box,
-                                  .color = color,
-                                  .round = std::min(5.0, box.size().y),
-                              },
-                              m_damage);
+        Render::renderer()->draw(ctx,
+                                 CRectPassElement::SRectData{
+                                     .box   = box,
+                                     .color = color,
+                                     .round = std::min(5.0, box.size().y),
+                                 },
+                                 m_damage);
 
-        g_pHyprRenderer->draw(ctx, CTexPassElement::SRenderData{.tex = texture, .box = box}, m_damage);
+        Render::renderer()->draw(ctx, CTexPassElement::SRenderData{.tex = texture, .box = box}, m_damage);
 
         offsets[surface.get()] += texture->m_size.y;
     };
 
-    renderHLSurface(m_debugData.keyboardFocusText, g_pSeatManager->m_state.keyboardFocus.lock(), Colors::PURPLE.modifyA(0.1F));
-    renderHLSurface(m_debugData.pointerFocusText, g_pSeatManager->m_state.pointerFocus.lock(), Colors::ORANGE.modifyA(0.1F));
+    renderHLSurface(m_debugData.keyboardFocusText, Seat::mgr()->m_state.keyboardFocus.lock(), Colors::PURPLE.modifyA(0.1F));
+    renderHLSurface(m_debugData.pointerFocusText, Seat::mgr()->m_state.pointerFocus.lock(), Colors::ORANGE.modifyA(0.1F));
     if (Desktop::focusState()->window())
         renderHLSurface(m_debugData.lastWindowText, Desktop::focusState()->window()->wlSurface()->resource(), Colors::LIGHT_BLUE.modifyA(0.1F));
 
-    if (g_pSeatManager->m_state.pointerFocus) {
-        if (g_pSeatManager->m_state.pointerFocus->m_current.effectiveInputRegion().getExtents().size() != g_pSeatManager->m_state.pointerFocus->m_current.size) {
-            auto hlSurface = Desktop::View::CWLSurface::fromResource(g_pSeatManager->m_state.pointerFocus.lock());
+    if (Seat::mgr()->m_state.pointerFocus) {
+        if (Seat::mgr()->m_state.pointerFocus->m_current.effectiveInputRegion().getExtents().size() != Seat::mgr()->m_state.pointerFocus->m_current.size) {
+            auto hlSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
             if (hlSurface) {
                 auto BOX = hlSurface->getSurfaceBoxGlobal();
                 if (BOX)
-                    g_pHyprRenderer->draw(
+                    Render::renderer()->draw(
                         ctx, CRectPassElement::SRectData{.box = BOX->copy().translate(-pMonitor->m_position).scale(pMonitor->m_scale), .color = CHyprColor{0.8F, 0.8F, 0.2F, 0.4F}},
                         m_damage);
             }
@@ -355,17 +355,17 @@ void CRenderPass::renderDebugData(CRenderContext& ctx) {
     }
 
     const auto DISCARDED_ELEMENTS = std::ranges::count_if(m_passElements, [](const auto& e) { return e.discard; });
-    auto tex = g_pHyprRenderer->renderText(std::format("occlusion layers: {}\npass elements: {} ({} discarded)\nviewport: {:X0}", m_occludedRegions.size(), m_passElements.size(),
-                                                       DISCARDED_ELEMENTS, pMonitor->m_transformedSize),
-                                           Colors::WHITE, 12);
+    auto       tex                = Render::renderer()->renderText(std::format("occlusion layers: {}\npass elements: {} ({} discarded)\nviewport: {:X0}", m_occludedRegions.size(),
+                                                                               m_passElements.size(), DISCARDED_ELEMENTS, pMonitor->m_transformedSize),
+                                                                   Colors::WHITE, 12);
 
     if (tex)
-        g_pHyprRenderer->draw(ctx,
-                              CTexPassElement::SRenderData{
-                                  .tex = tex,
-                                  .box = CBox{{0.F, pMonitor->m_size.y - tex->m_size.y}, tex->m_size}.scale(pMonitor->m_scale),
-                              },
-                              m_damage);
+        Render::renderer()->draw(ctx,
+                                 CTexPassElement::SRenderData{
+                                     .tex = tex,
+                                     .box = CBox{{0.F, pMonitor->m_size.y - tex->m_size.y}, tex->m_size}.scale(pMonitor->m_scale),
+                                 },
+                                 m_damage);
 
     std::string passStructure;
     auto        yn   = [](const bool val) -> const char* { return val ? "yes" : "no"; };
@@ -378,14 +378,14 @@ void CRenderPass::renderDebugData(CRenderContext& ctx) {
     if (!passStructure.empty())
         passStructure.pop_back();
 
-    tex = g_pHyprRenderer->renderText(passStructure, Colors::WHITE, 12);
+    tex = Render::renderer()->renderText(passStructure, Colors::WHITE, 12);
     if (tex)
-        g_pHyprRenderer->draw(ctx,
-                              CTexPassElement::SRenderData{
-                                  .tex = tex,
-                                  .box = CBox{{pMonitor->m_size.x - tex->m_size.x, pMonitor->m_size.y - tex->m_size.y}, tex->m_size}.scale(pMonitor->m_scale),
-                              },
-                              m_damage);
+        Render::renderer()->draw(ctx,
+                                 CTexPassElement::SRenderData{
+                                     .tex = tex,
+                                     .box = CBox{{pMonitor->m_size.x - tex->m_size.x, pMonitor->m_size.y - tex->m_size.y}, tex->m_size}.scale(pMonitor->m_scale),
+                                 },
+                                 m_damage);
 }
 
 void CRenderPass::removeAllOfType(const std::string& type) {
