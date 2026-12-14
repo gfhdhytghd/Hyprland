@@ -126,6 +126,24 @@ TEST_CASE(swapWindow) {
     }
 }
 
+TEST_CASE(swapWithHiddenWindowUpdatesSuspended) {
+    CScopeGuard guard = {[&]() { Tests::killAllWindows(); }};
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = 'name:swap-suspend' })"));
+    SPAWN_KITTY("kitty_swap_visible");
+    SPAWN_KITTY("kitty_swap_hidden");
+
+    OK(getFromSocket("/dispatch hl.dsp.window.move({ workspace = 'special:swap-suspend', follow = false, window = 'class:kitty_swap_hidden' })"));
+    EXPECT_CONTAINS(Tests::clientBlockForClass("kitty_swap_visible"), "suspended: 0");
+    EXPECT_CONTAINS(Tests::clientBlockForClass("kitty_swap_hidden"), "suspended: 1");
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:kitty_swap_visible' })"));
+    OK(getFromSocket("/dispatch hl.dsp.window.swap({ target = 'class:kitty_swap_hidden' })"));
+
+    EXPECT_CONTAINS(Tests::clientBlockForClass("kitty_swap_visible"), "suspended: 1");
+    EXPECT_CONTAINS(Tests::clientBlockForClass("kitty_swap_hidden"), "suspended: 0");
+}
+
 TEST_CASE(swapFloatingTiledPreservesRestoreGeometry) {
     OK(getFromSocket("/dispatch hl.dsp.focus({ workspace = 'name:swap-restore' })"));
     SPAWN_KITTY("kitty_A");
@@ -1190,6 +1208,11 @@ TEST_CASE(windows) {
             EXPECT_CONTAINS(res, "1200");
             EXPECT_CONTAINS(res, "500");
         }
+
+        // invalid size expressions must be rejected, not crash
+        EXPECT_NOT(getFromSocket("/dispatch hl.dsp.window.set_prop({ window = 'active', prop = 'max_size', value = 'not an expression' })"), "ok");
+        EXPECT_NOT(getFromSocket("/dispatch hl.dsp.window.set_prop({ window = 'active', prop = 'min_size', value = 'not an expression' })"), "ok");
+        EXPECT_CONTAINS(getFromSocket("/getprop active max_size"), "1500");
 
         NLog::log("{}Reloading config", Colors::YELLOW);
         OK(getFromSocket("/reload"));
@@ -2551,6 +2574,21 @@ TEST_CASE(windowRuleBorderColors) {
         EXPECT_CONTAINS(str, "ffff0000");
         EXPECT_CONTAINS(str, "90deg");
     }
+
+    Tests::killAllWindows();
+
+    // the global group lock must be reflected in getprop, same as in the drawn border
+    OK(getFromSocket("/eval hl.config({ group = { col = { border_locked_active = { colors = { 'rgba(123456ff)' } } } } })"));
+
+    SPAWN_KITTY("locked_group_kitty");
+
+    OK(getFromSocket("/dispatch hl.dsp.focus({ window = 'class:locked_group_kitty' })"));
+    OK(getFromSocket("/dispatch hl.dsp.group.toggle()"));
+    OK(getFromSocket("/dispatch hl.dsp.group.lock({ all = true, action = 'enable' })"));
+
+    EXPECT_CONTAINS(getFromSocket("/getprop active active_border_color"), "ff123456");
+
+    OK(getFromSocket("/dispatch hl.dsp.group.lock({ all = true, action = 'disable' })"));
 }
 
 TEST_CASE(windowRuleBorderColorsFocus) {

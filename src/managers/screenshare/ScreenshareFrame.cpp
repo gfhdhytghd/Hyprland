@@ -205,23 +205,28 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     if ((m_session->m_type != SHARE_MONITOR && m_session->m_type != SHARE_REGION) || done())
         return;
 
-    const auto PMONITOR = m_session->monitor();
+    const auto           PMONITOR = m_session->monitor();
 
-    auto       TEXTURE = ctx.m_data.pMonitor->resources()->getMirrorTexture();
-    if (!TEXTURE) {
-        LOG(Log::ERR, "Invalid source texture");
-        return;
+    const auto           SCANOUT = scanoutSource();
+    const auto           TARGET  = ctx.m_data.currentFB->imageDescription();
+
+    SP<Render::ITexture> TEXTURE;
+    if (!SCANOUT) {
+        TEXTURE = ctx.m_data.pMonitor->resources()->getMirrorTexture();
+        if (!TEXTURE) {
+            LOG(Log::ERR, "Invalid source texture");
+            return;
+        }
+
+        if (!TEXTURE->m_imageDescription)
+            LOG(Log::ERR, "CM: FIXME no source image description for screenshare");
+
+        if (!TARGET)
+            LOG(Log::ERR, "CM: FIXME no target image description for screenshare");
+
+        if (TEXTURE->m_imageDescription && TARGET)
+            LOG(Log::TRACE, "CM: screenshot renderMonitor {} -> {}", TEXTURE->m_imageDescription->value(), TARGET->value());
     }
-
-    if (!TEXTURE->m_imageDescription)
-        LOG(Log::ERR, "CM: FIXME no source image description for screenshare");
-
-    const auto target = ctx.m_data.currentFB->imageDescription();
-    if (!target)
-        LOG(Log::ERR, "CM: FIXME no target image description for screenshare");
-
-    if (TEXTURE->m_imageDescription && target)
-        LOG(Log::TRACE, "CM: screenshot renderMonitor {} -> {}", TEXTURE->m_imageDescription->value(), target->value());
 
     const bool IS_CM_AWARE = PROTO::colorManagement && PROTO::colorManagement->isClientCMAware(m_session->m_client);
     ctx.m_data.fbSize      = m_bufferSize;
@@ -230,20 +235,25 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     ctx.m_data.noSimplify      = true;
     g_pHyprRenderer->setViewport(0, 0, m_bufferSize.x, m_bufferSize.y);
 
-    // render monitor texture
-    CBox       monbox = CBox{{}, PMONITOR->m_transformedSize}.translate(-m_session->m_captureBox.pos());
-
     const auto OLD                 = ctx.m_data.renderModif.enabled;
     ctx.m_data.renderModif.enabled = false;
     g_pHyprRenderer->startRenderPass(ctx);
-    g_pHyprRenderer->draw(ctx,
-                          CTexPassElement::SRenderData{
-                              .tex            = TEXTURE,
-                              .box            = monbox,
-                              .cmBackToSRGB   = !IS_CM_AWARE,
-                              .sdrMonitorCopy = target ? !NColorManagement::isHDR(target->value()) : !IS_CM_AWARE,
-                          },
-                          {0, 0, m_bufferSize.x, m_bufferSize.y});
+    if (SCANOUT) {
+        ctx.m_blockSurfaceFeedback = true; // ds already sent feedback for this buffer
+        ctx.m_clipTonemap          = true;
+        g_pHyprRenderer->renderWindow(ctx, SCANOUT, PMONITOR, SCANOUT->presentation().renderPresentation(nullptr), Time::steadyNow(), false, Render::RENDER_PASS_ALL, true, true);
+    } else {
+        // render monitor texture
+        CBox monbox = CBox{{}, PMONITOR->m_transformedSize}.translate(-m_session->m_captureBox.pos());
+        g_pHyprRenderer->draw(ctx,
+                              CTexPassElement::SRenderData{
+                                  .tex            = TEXTURE,
+                                  .box            = monbox,
+                                  .cmBackToSRGB   = !IS_CM_AWARE,
+                                  .sdrMonitorCopy = TARGET ? !NColorManagement::isHDR(TARGET->value()) : !IS_CM_AWARE,
+                              },
+                              {0, 0, m_bufferSize.x, m_bufferSize.y});
+    }
     ctx.m_data.renderModif.enabled = OLD;
 
     // render black boxes for noscreenshare
@@ -338,9 +348,11 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     }
 
     if (m_overlayCursor) {
-        CRegion  fakeDamage = {0, 0, m_bufferSize.x, m_bufferSize.y};
-        Vector2D cursorPos  = Pointer::mgr()->untransformedPosition() - PMONITOR->m_position - m_session->m_captureBox.pos() / PMONITOR->m_scale;
+        CRegion    fakeDamage    = {0, 0, m_bufferSize.x, m_bufferSize.y};
+        Vector2D   cursorPos     = Pointer::mgr()->untransformedPosition() - PMONITOR->m_position - m_session->m_captureBox.pos() / PMONITOR->m_scale;
+        const auto BLOCKFEEDBACK = std::exchange(ctx.m_blockSurfaceFeedback, false);
         Pointer::mgr()->renderSoftwareCursorsFor(ctx, PMONITOR, Time::steadyNow(), fakeDamage, cursorPos, true);
+        ctx.m_blockSurfaceFeedback = BLOCKFEEDBACK;
     }
 }
 
@@ -361,7 +373,6 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
 
     ctx.m_blockSurfaceFeedback = g_pHyprRenderer->shouldRenderWindow(PWINDOW); // block the feedback to avoid spamming the surface if it's visible
     g_pHyprRenderer->renderWindow(ctx, PWINDOW, PMONITOR, PWINDOW->presentation().renderPresentation(nullptr), NOW, false, Render::RENDER_PASS_ALL, true, true);
-    ctx.m_blockSurfaceFeedback = false;
 
     if (!m_overlayCursor)
         return;
@@ -382,9 +393,11 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
     if (Desktop::focusState()->window() != m_session->m_window)
         return;
 
-    CRegion fakeDamage = {0, 0, INT16_MAX, INT16_MAX};
+    CRegion    fakeDamage    = {0, 0, INT16_MAX, INT16_MAX};
+    const auto BLOCKFEEDBACK = std::exchange(ctx.m_blockSurfaceFeedback, false);
     Pointer::mgr()->renderSoftwareCursorsFor(ctx, PMONITOR->m_self.lock(), NOW, fakeDamage,
                                              Pointer::mgr()->untransformedPosition() - PWINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT), true, true);
+    ctx.m_blockSurfaceFeedback = BLOCKFEEDBACK;
 }
 
 void CScreenshareFrame::renderWorkspace(Render::CRenderContext& ctx) {
@@ -548,6 +561,7 @@ bool CScreenshareFrame::copyShm() {
 
     finishing = true;
     g_pHyprRenderer->endRender();
+    g_pHyprRenderer->syncPendingBufferUses();
 
     bool readSucceeded = true;
     m_damage.forEachRect([&](const auto& rect) {
@@ -612,6 +626,23 @@ void CScreenshareFrame::storeTempFB() {
 
     finishing = true;
     g_pHyprRenderer->endRender();
+    g_pHyprRenderer->syncPendingBufferUses();
+}
+
+PHLWINDOW CScreenshareFrame::scanoutSource() const {
+    // regions would need the window offset by the capture box, they stay on the mirror fb
+    if (m_session.expired() || m_session->m_type != SHARE_MONITOR)
+        return nullptr;
+
+    const auto PMONITOR = m_session->monitor();
+    if (!PMONITOR || !PMONITOR->m_directScanoutIsActive)
+        return nullptr;
+
+    const auto PWINDOW = PMONITOR->m_lastScanout.lock();
+    if (!PWINDOW || PWINDOW->m_ruleApplicator->noScreenShare().valueOrDefault())
+        return nullptr;
+
+    return PWINDOW;
 }
 
 Vector2D CScreenshareFrame::bufferSize() const {

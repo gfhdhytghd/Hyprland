@@ -2004,6 +2004,10 @@ void IHyprRenderer::abortRender() {
     finishRender();
 }
 
+void IHyprRenderer::syncPendingBufferUses() {
+    ;
+}
+
 void IHyprRenderer::finishRender() {
     if (m_context.m_currentRenderbuffer)
         m_context.m_currentRenderbuffer->unbind();
@@ -2179,7 +2183,8 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
                                          const NColorManagement::PImageDescription targetImageDescription, SP<CWLSurfaceResource> surface, bool modifySDR, float sdrMinLuminance,
                                          bool shouldUseSurface, bool sdrMonitorCopy) {
     // A composed HDR scene already has SDR white at the output reference. Preserve it when copying to SDR and limit brighter pixels.
-    const auto tonemapMode = sdrMonitorCopy && isHDR(imageDescription->value()) ?
+    // Captures of a direct scanout buffer clip to the capture target like the composed path.
+    const auto tonemapMode = ctx.m_clipTonemap || (sdrMonitorCopy && isHDR(imageDescription->value())) ?
         2 :
         (shouldUseSurface && ctx.m_data.currentWindow ? ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1) : 1);
     const auto srcTF       = effectiveSourceTF(ctx, imageDescription, shouldUseSurface);
