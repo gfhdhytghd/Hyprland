@@ -42,6 +42,17 @@
 #include "gl/GLRenderbuffer.hpp"
 #include "pass/TexPassElement.hpp"
 #include "WindowRenderPresentation.hpp"
+#include "../helpers/memory/ManagerRegistry.hpp"
+
+namespace Config {
+    class IConfigManager;
+}
+namespace Event {
+    class CEventBus;
+}
+namespace EventLoop {
+    class CEventLoopManager;
+}
 
 namespace Hyprgraphics::Egl {
     struct SPixelFormat;
@@ -139,7 +150,7 @@ namespace Render::GL {
         friend class CHyprOpenGLImpl;
     };
 
-    class CHyprOpenGLImpl {
+    class CHyprOpenGLImpl : public Core::Manager<Config::IConfigManager, Event::CEventBus, EventLoop::CEventLoopManager> {
       public:
         CHyprOpenGLImpl();
         ~CHyprOpenGLImpl();
@@ -202,6 +213,7 @@ namespace Render::GL {
         bool begin(CRenderContext& ctx, PHLMONITOR, const CRegion& damage, SP<IFramebuffer> fb = nullptr, std::optional<CRegion> finalDamage = {});
         void beginSimple(CRenderContext& ctx, PHLMONITOR, const CRegion& damage, SP<IRenderbuffer> rb = nullptr, SP<IFramebuffer> fb = nullptr);
         void end(CRenderContext& ctx);
+        void checkResetStatus();
 
         void renderRect(CRenderContext& ctx, const CBox&, const CHyprColor&, SRectRenderData data);
         void renderTexture(CRenderContext& ctx, SP<ITexture>, const CBox&, STextureRenderData data);

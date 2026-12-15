@@ -131,7 +131,6 @@ namespace Monitor {
         uint32_t                    m_prevDrmFormat = DRM_FORMAT_INVALID;
 
         CMonitorZoomController      m_zoomController;
-        bool                        m_zoomSoftwareCursorLock = false;
         // the cursor zoom renderMonitor sampled for this frame, which both its cursor lock and the conversion bypass follow
         float                          m_frameCursorZoom    = 1.F;
         int                            m_damageBlinkCleanup = 0;

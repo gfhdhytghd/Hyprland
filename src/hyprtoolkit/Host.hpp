@@ -2,6 +2,7 @@
 
 #include "../helpers/memory/Memory.hpp"
 #include "../helpers/signal/Signal.hpp"
+#include "../helpers/memory/ManagerRegistry.hpp"
 
 namespace Hyprtoolkit {
     class IEmbeddedBackend;
@@ -11,7 +12,7 @@ namespace Toolkit {
     class CEventLoop;
 
     // Owns the embedded hyprtoolkit backend, which renders on the compositor's GL context.
-    class CHost {
+    class CHost : public Core::Manager<> {
       public:
         CHost();
         ~CHost();
@@ -21,6 +22,8 @@ namespace Toolkit {
 
         // Requires the GL renderer to be initialized.
         void init();
+        // Undoes init(), requires the GL renderer to still be alive.
+        void destroy();
 
         // nullptr until init() succeeds
         SP<Hyprtoolkit::IEmbeddedBackend> backend() const;
@@ -32,8 +35,6 @@ namespace Toolkit {
         } m_events;
 
       private:
-        void                              destroy();
-
         SP<CEventLoop>                    m_eventLoop;
         SP<Hyprtoolkit::IEmbeddedBackend> m_backend;
     };

@@ -18,8 +18,8 @@
 
 using namespace State::Workspace;
 
-static UP<CMonitorLifecyclePolicy>& lifecyclePolicy() {
-    static UP<CMonitorLifecyclePolicy> policy = makeUnique<CMonitorLifecyclePolicy>();
+UP<CMonitorLifecyclePolicy>& State::Workspace::lifecyclePolicy() {
+    static UP<CMonitorLifecyclePolicy> policy;
     return policy;
 }
 
@@ -195,6 +195,10 @@ void State::Workspace::monitorDisconnected(PHLMONITOR monitor) {
 }
 
 void State::Workspace::workspaceDestroyed(const SWorkspaceIdentity& identity) {
+    // workspaces can outlive the policy at shutdown
+    if (!lifecyclePolicy())
+        return;
+
     lifecyclePolicy()->workspaceDestroyed(identity);
 }
 

@@ -2359,13 +2359,13 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     TRACY_GPU_ZONE("Render");
 
-    auto& zoomLock = pMonitor->m_zoomSoftwareCursorLock;
-    if (zoomLock && ZOOMFACTOR == 1.f) {
+    auto& zoomLocked = pMonitor->m_zoomController.m_softwareCursorLocked;
+    if (zoomLocked && ZOOMFACTOR == 1.f) {
         Pointer::mgr()->unlockSoftwareForMonitor(pMonitor);
-        zoomLock = false;
-    } else if (!zoomLock && ZOOMFACTOR != 1.f) {
+        zoomLocked = false;
+    } else if (!zoomLocked && ZOOMFACTOR != 1.f) {
         Pointer::mgr()->lockSoftwareForMonitor(pMonitor);
-        zoomLock = true;
+        zoomLocked = true;
     }
 
     SRenderOptions renderOptions;

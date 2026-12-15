@@ -20,13 +20,12 @@
 
 class CWLSurfaceResource;
 
-enum eManagersInitStage : uint8_t {
-    STAGE_PRIORITY = 0,
-    STAGE_BASICINIT,
-    STAGE_LATE
-};
-
 namespace Core {
+    enum class eManagersInitStage : uint8_t {
+        STAGE_PRIORITY,
+        STAGE_NORMAL,
+    };
+
     class CCompositor {
       public:
         CCompositor(bool onlyConfig = false);

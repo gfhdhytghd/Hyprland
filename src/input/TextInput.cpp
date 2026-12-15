@@ -44,7 +44,7 @@ void CTextInput::destroy() {
     Input::mgr()->m_relay.removeTextInput(this);
 
     if (!Input::mgr()->m_relay.getFocusedTextInput())
-        Input::mgr()->m_relay.deactivateIME(nullptr, false);
+        Input::mgr()->m_relay.deactivateIME(nullptr);
 }
 
 void CTextInput::onEnabled(SP<CWLSurfaceResource> surfV1) {
@@ -62,6 +62,9 @@ void CTextInput::onEnabled(SP<CWLSurfaceResource> surfV1) {
 
         enter(surfV1);
     }
+
+    if (!focusedSurface())
+        return;
 
     Input::mgr()->m_relay.activateIME(this);
 }
@@ -113,6 +116,9 @@ void CTextInput::onCommit() {
         LOG(Log::WARN, "Disabled TextInput commit?");
         return;
     }
+
+    if (!focusedSurface())
+        return;
 
     Input::mgr()->m_relay.commitIMEState(this);
 }

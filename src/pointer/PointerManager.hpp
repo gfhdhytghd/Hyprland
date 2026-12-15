@@ -16,6 +16,11 @@ namespace Render {
 #include <cairo/cairo.h>
 #include <tuple>
 #include <vector>
+#include "../helpers/memory/ManagerRegistry.hpp"
+
+namespace Event {
+    class CEventBus;
+}
 
 class IHID;
 namespace EventLoop {
@@ -49,7 +54,7 @@ namespace Pointer {
     // A CPU copy leaves cursor pixels unchanged, so compare the source with the plane encoding before the CRTC applies its CTM.
     bool cpuCursorCopyIsExact(const SP<const NColorManagement::CImageDescription>& source, const SP<const NColorManagement::CImageDescription>& planeDescription, bool cmEnabled);
 
-    class CPointerManager {
+    class CPointerManager : public Core::Manager<Event::CEventBus> {
       public:
         CPointerManager();
         ~CPointerManager();
