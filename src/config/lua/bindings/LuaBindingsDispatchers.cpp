@@ -1169,10 +1169,14 @@ static int dsp_moveWorkspaceToMonitor(lua_State* L) {
 }
 
 static int dsp_moveCurrentWorkspaceToMonitor(lua_State* L) {
-    const auto PMONITOR = State::monitorState()->query().relativeTo(Desktop::focusState()->monitor()).configString(lua_tostring(L, lua_upvalueindex(1))).run();
+    const auto PFOCUSEDMONITOR = Desktop::focusState()->monitor();
+    if (!PFOCUSEDMONITOR)
+        return Internal::dispatcherError(L, "No focused monitor", WARN, C_NOTARGET);
+
+    const auto PMONITOR = State::monitorState()->query().relativeTo(PFOCUSEDMONITOR).configString(lua_tostring(L, lua_upvalueindex(1))).run();
     if (!PMONITOR)
         return Internal::dispatcherError(L, "Monitor not found", WARN, C_NOTFOUND);
-    const auto PCURRENTWORKSPACE = Desktop::focusState()->monitor()->m_activeWorkspace;
+    const auto PCURRENTWORKSPACE = PFOCUSEDMONITOR->m_activeWorkspace;
     if (!PCURRENTWORKSPACE)
         return Internal::dispatcherError(L, "Invalid workspace", ERR, C_INVARG);
     return Internal::checkResult(L, CA::moveToMonitor(PCURRENTWORKSPACE, PMONITOR));
@@ -1269,8 +1273,8 @@ static int hlWorkspaceShow(lua_State* L) {
     if (!lua_istable(L, 1))
         return Internal::configError(L, "hl.workspace.show: expected a table, e.g. { workspace }");
 
-    auto wsStr = Internal::tableOptWorkspaceSelector(L, 1, "workspace", "hl.workspace.show");
-    lua_pushstring(L, wsStr->c_str());
+    const auto wsStr = Internal::requireTableFieldWorkspaceSelector(L, 1, "workspace", "hl.workspace.show");
+    lua_pushstring(L, wsStr.c_str());
     lua_pushcclosure(L, dsp_showWorkspace, 1);
     return 1;
 }

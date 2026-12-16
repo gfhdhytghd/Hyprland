@@ -6,12 +6,14 @@
 #include <config/shared/animation/AnimationTree.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <config/supplementary/jeremy/Jeremy.hpp>
+#include <config/values/ConfigValues.hpp>
 #include <errorOverlay/Overlay.hpp>
 #include <event/EventBus.hpp>
 #include <keybinds/Manager.hpp>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -146,6 +148,43 @@ TEST_F(CExampleConfigTest, generatedDefaultConfigParses) {
     EXPECT_TRUE(CONTENT.contains(SAFE_MODE_MENU_FROM));
 
     expectParsesCleanly(PATH);
+}
+
+TEST_F(CExampleConfigTest, evalKeepsConfigErrors) {
+    const auto PATH = m_dir / "hyprland.lua";
+    std::ofstream(PATH) << R"(hl.device({ name = "test", config_bogus = 1 }))";
+
+    useConfig(PATH);
+    Config::mgr()->init();
+
+    const auto CONFIG_ERRORS = Config::mgr()->getErrors();
+    ASSERT_TRUE(CONFIG_ERRORS.contains("config_bogus"));
+
+    auto* const LUA = dc<Config::Lua::CConfigManager*>(Config::mgr().get());
+    ASSERT_NE(LUA, nullptr);
+
+    const auto EVAL_RESULT = LUA->eval(R"(hl.device({ name = "test", eval_bogus = 1 }))");
+    ASSERT_TRUE(EVAL_RESULT.has_value());
+    EXPECT_TRUE(EVAL_RESULT->contains("eval_bogus"));
+
+    EXPECT_EQ(Config::mgr()->getErrors(), CONFIG_ERRORS);
+}
+
+TEST_F(CExampleConfigTest, deviceAcceptsEveryDeviceValue) {
+    std::string config;
+    for (const auto& name : Config::Values::CONFIG_DEVICE_VALUE_NAMES) {
+        auto field = name.substr(name.find_last_of(':') + 1);
+        std::ranges::replace(field, '-', '_');
+        config += std::format("hl.device({{ name = \"test\", {} = 0 }})\n", field);
+    }
+
+    const auto PATH = m_dir / "hyprland.lua";
+    std::ofstream(PATH) << config;
+
+    useConfig(PATH);
+    Config::mgr()->init();
+
+    EXPECT_FALSE(Config::mgr()->getErrors().contains("unknown field")) << Config::mgr()->getErrors();
 }
 
 TEST_F(CExampleConfigTest, generatedSafeModeConfigParses) {

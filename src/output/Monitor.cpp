@@ -438,7 +438,7 @@ void CMonitor::onDisconnect(bool destroy) {
 
     // remove mirror
     if (m_mirrorOf) {
-        m_mirrorOf->m_mirrors.erase(std::ranges::find_if(m_mirrorOf->m_mirrors, [&](const auto& other) { return other == m_self; }));
+        std::erase(m_mirrorOf->m_mirrors, m_self);
 
         // unlock software for mirrored monitor
         Pointer::mgr()->unlockSoftwareForMonitor(m_mirrorOf.lock());
@@ -968,7 +968,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
     }
 
     // try requested as custom mode jic it works
-    if (!success && RULE->m_resolution != Vector2D() && RULE->m_resolution != Vector2D(-1, -1) && RULE->m_resolution != Vector2D(-1, -2)) {
+    if (!success && RULE->m_resolution.x > 0 && RULE->m_resolution.y > 0) {
         auto        refreshRate = m_output->getBackend()->type() == Aquamarine::eBackendType::AQ_BACKEND_DRM ? RULE->m_refreshRate * 1000 : 0;
         auto        mode        = makeShared<Aquamarine::SOutputMode>(Aquamarine::SOutputMode{.pixelSize = RULE->m_resolution, .refreshRate = refreshRate});
         std::string modeStr     = std::format("{:X0}@{:.2f}Hz", mode->pixelSize, mode->refreshRate / 1000.f);
@@ -978,7 +978,7 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
         if (m_state.test()) {
             LOG(Log::DEBUG, "Monitor {}: requested {}, using custom mode {}", m_name, requestedStr, modeStr);
 
-            refreshRate     = mode->refreshRate / 1000.f;
+            m_refreshRate   = mode->refreshRate / 1000.f;
             m_size          = mode->pixelSize;
             m_currentMode   = mode;
             m_customDrmMode = {};
@@ -1342,7 +1342,7 @@ void CMonitor::setMirror(const std::string& mirrorOf) {
         // disable mirroring
 
         if (m_mirrorOf) {
-            m_mirrorOf->m_mirrors.erase(std::ranges::find_if(m_mirrorOf->m_mirrors, [&](const auto& other) { return other == m_self; }));
+            std::erase(m_mirrorOf->m_mirrors, m_self);
 
             // unlock software for mirrored monitor
             Pointer::mgr()->unlockSoftwareForMonitor(m_mirrorOf.lock());
@@ -2476,7 +2476,7 @@ void CMonitor::commitDPMSState(bool state) {
         // because disable + enable were sent almost instantly
 
         m_dpmsRetryTimer = makeShared<EventLoop::CEventLoopTimer>(
-            std::chrono::milliseconds(2000 / sc<int>(m_refreshRate)),
+            std::chrono::milliseconds(2000 / std::max(1, sc<int>(m_refreshRate))),
             [this, self = m_self](SP<EventLoop::CEventLoopTimer> s, void* d) {
                 if (!self)
                     return;

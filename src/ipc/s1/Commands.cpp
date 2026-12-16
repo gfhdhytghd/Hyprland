@@ -1155,9 +1155,9 @@ static std::string rollinglogRequest(eHyprCtlOutputFormat format, std::string re
     std::string result = "";
 
     if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
-        result += "[\n\"log\":\"";
+        result += "{\n\"log\":\"";
         result += escapeJSONStrings(Log::logger()->rolling());
-        result += "\"]";
+        result += "\"}";
     } else
         result = Log::logger()->rolling();
 
@@ -1762,7 +1762,7 @@ static std::string dispatchGetOption(eHyprCtlOutputFormat format, std::string re
 
         if (format == FORMAT_NORMAL)
             return std::format("corners: {}\nset: {}", value.toString(), *VAR.setByUser);
-        return std::format(R"({{"option": "{}", "corners": "{}", "set": {} }})", curitem, value.toString(), *VAR.setByUser);
+        return std::format(R"({{"option": "{}", "corners": "{}", "set": {} }})", curitem, escapeJSONStrings(value.toString()), *VAR.setByUser);
     }
 
     if (format == FORMAT_NORMAL) {
@@ -1795,16 +1795,18 @@ static std::string dispatchGetOption(eHyprCtlOutputFormat format, std::string re
             return std::format(R"({{"option": "{}", "vec2": [{},{}], "set": {} }})", curitem, (*rc<Config::VEC2* const*>(VAL))->x, (*rc<Config::VEC2* const*>(VAL))->y,
                                *VAR.setByUser);
         else if (TYPE == typeid(Config::STRING))
-            return std::format(R"({{"option": "{}", "str": "{}", "set": {} }})", curitem, **rc<Config::STRING* const*>(VAL), *VAR.setByUser);
+            return std::format(R"({{"option": "{}", "str": "{}", "set": {} }})", curitem, escapeJSONStrings(**rc<Config::STRING* const*>(VAL)), *VAR.setByUser);
         else if (TYPE == typeid(Config::IComplexConfigValue))
-            return std::format(R"({{"option": "{}", "custom": "{}", "set": {} }})", curitem, (*rc<Config::IComplexConfigValue* const*>(VAL))->toString(), *VAR.setByUser);
-        else if (TYPE == typeid(Config::CCssGapData))
-            return std::format(R"({{"option": "{}", "css": "{}", "set": {} }})", curitem, (*rc<Config::CCssGapData* const*>(VAL))->toString(), *VAR.setByUser);
-        else if (TYPE == typeid(Config::CGradientValueData))
-            return std::format(R"({{"option": "{}", "gradient": "{}", "set": {} }})", curitem, (*rc<Config::CGradientValueData* const*>(VAL))->toString(), *VAR.setByUser);
-        else if (TYPE == typeid(Config::CFontWeightConfigValueData))
-            return std::format(R"({{"option": "{}", "font_weight": "{}", "set": {} }})", curitem, (*rc<Config::CFontWeightConfigValueData* const*>(VAL))->toString(),
+            return std::format(R"({{"option": "{}", "custom": "{}", "set": {} }})", curitem, escapeJSONStrings((*rc<Config::IComplexConfigValue* const*>(VAL))->toString()),
                                *VAR.setByUser);
+        else if (TYPE == typeid(Config::CCssGapData))
+            return std::format(R"({{"option": "{}", "css": "{}", "set": {} }})", curitem, escapeJSONStrings((*rc<Config::CCssGapData* const*>(VAL))->toString()), *VAR.setByUser);
+        else if (TYPE == typeid(Config::CGradientValueData))
+            return std::format(R"({{"option": "{}", "gradient": "{}", "set": {} }})", curitem, escapeJSONStrings((*rc<Config::CGradientValueData* const*>(VAL))->toString()),
+                               *VAR.setByUser);
+        else if (TYPE == typeid(Config::CFontWeightConfigValueData))
+            return std::format(R"({{"option": "{}", "font_weight": "{}", "set": {} }})", curitem,
+                               escapeJSONStrings((*rc<Config::CFontWeightConfigValueData* const*>(VAL))->toString()), *VAR.setByUser);
     }
 
     return "invalid type (internal error)";
@@ -1821,13 +1823,13 @@ static std::string decorationRequest(eHyprCtlOutputFormat format, std::string re
     if (format == eHyprCtlOutputFormat::FORMAT_JSON) {
         result += "[";
         for (auto const& wd : PWINDOW->presentation().decorations()) {
-            result += std::format("{{\n\"decorationName\": \"{}\",\n\"priority\": {}\n}},", wd->getDisplayName(), wd->getPositioningInfo().priority);
+            result += std::format("{{\n\"decorationName\": \"{}\",\n\"priority\": {}\n}},", escapeJSONStrings(wd->getDisplayName()), wd->getPositioningInfo().priority);
         }
 
         trimTrailingComma(result);
         result += "]";
     } else {
-        result = +"Decoration\tPriority\n";
+        result += "Decoration\tPriority\n";
         for (auto const& wd : PWINDOW->presentation().decorations()) {
             result += std::format("{}\t{}\n", wd->getDisplayName(), wd->getPositioningInfo().priority);
         }
