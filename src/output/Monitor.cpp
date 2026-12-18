@@ -92,16 +92,6 @@ static void setOutputMaxBpc(TState& state, uint8_t maxBpc) {
         state.setMaxBpc(maxBpc);
 }
 
-constexpr const char* drmFormatToString(uint32_t drmFormat) {
-    switch (drmFormat) {
-        case DRM_FORMAT_XRGB2101010: return "DRM_FORMAT_XRGB2101010";
-        case DRM_FORMAT_XBGR2101010: return "DRM_FORMAT_XBGR2101010";
-        case DRM_FORMAT_XRGB8888: return "DRM_FORMAT_XRGB8888";
-        case DRM_FORMAT_XBGR8888: return "DRM_FORMAT_XBGR8888";
-        default: return "Invalid";
-    }
-}
-
 CMonitor::CMonitor(SP<Aquamarine::IOutput> output_) : m_name(output_->name), m_state(this), m_output(output_), m_imageDescription(getDefaultImageDescription()) {
     Animation::mgr()->createAnimation(0.f, m_specialFade, Config::animationTree()->getAnimationPropertyConfig("specialWorkspaceIn"), AVARDAMAGE_NONE);
     m_specialFade->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
@@ -2194,6 +2184,7 @@ bool CMonitor::attemptDirectScanout() {
         PSURFACE->presentFeedback(Time::steadyNow(), m_self.lock());
         PROTO::presentation->tagQueued(m_self.lock(), 0, m_tearingState.activelyTearing, m_vrrActive);
 
+        const bool CURSORUPDATED = m_scanoutNeedsCursorUpdate;
         if (m_scanoutNeedsCursorUpdate) {
             if (!m_output->test()) {
                 LOG(Log::TRACE, "attemptDirectScanout: failed basic test on cursor update");
@@ -2215,9 +2206,9 @@ bool CMonitor::attemptDirectScanout() {
 
         scanoutCommitted = true;
 
-        // nothing gets committed here, so pending captures would otherwise wait for the next client buffer
+        // unchanged buffer, only serve captures if the cursor moved or it's their first frame
         if (Screenshare::mgr())
-            Screenshare::mgr()->onOutputCommit(m_self.lock(), false);
+            Screenshare::mgr()->onOutputCommit(m_self.lock(), false, CURSORUPDATED);
 
         return true;
     }
@@ -2225,7 +2216,8 @@ bool CMonitor::attemptDirectScanout() {
     const auto params = PSURFACE->m_current.buffer->dmabuf();
 
     LOG(Log::TRACE, "attemptDirectScanout: surface {:x} passed, will attempt, buffer {} fmt: {} -> {} (mod {})", rc<uintptr_t>(PSURFACE.get()),
-        rc<uintptr_t>(PSURFACE->m_current.buffer.m_buffer.get()), m_drmFormat, params.format, params.modifier);
+        rc<uintptr_t>(PSURFACE->m_current.buffer.m_buffer.get()), NFormatUtils::drmFormatToString(m_drmFormat), NFormatUtils::drmFormatToString(params.format),
+        NFormatUtils::drmModifierName(params.modifier));
 
     // FIXME: make sure the buffer actually follows the available scanout dmabuf formats
     // and comes from the appropriate device. This may implode on multi-gpu!!
@@ -2842,7 +2834,8 @@ uint32_t CMonitor::getPreferredReadFormat() {
 
     static const auto PFORCE8BIT = CConfigValue<Config::BOOL>("misc:screencopy_force_8b");
 
-    auto              monFmt = m_output->state->state().drmFormat;
+    // captures are rendered, not copied from the scanned out client buffer, so read in the monitor's own format
+    auto monFmt = m_directScanoutIsActive && m_prevDrmFormat != DRM_FORMAT_INVALID ? m_prevDrmFormat : m_output->state->state().drmFormat;
 
     if (*PFORCE8BIT)
         if (monFmt == DRM_FORMAT_BGRA1010102 || monFmt == DRM_FORMAT_ARGB2101010 || monFmt == DRM_FORMAT_XRGB2101010 || monFmt == DRM_FORMAT_BGRX1010102 ||
@@ -3325,7 +3318,7 @@ bool CMonitor::trySetFormat(std::span<const uint32_t> formats) {
         m_prevDrmFormat = m_drmFormat;
         m_drmFormat     = fmt;
 
-        const auto fmtName = drmFormatToString(fmt);
+        const auto fmtName = NFormatUtils::drmFormatToString(fmt);
         if (!m_state.test()) {
             LOG(Log::ERR, "output {} failed basic test on format {}", m_name, fmtName);
         } else {

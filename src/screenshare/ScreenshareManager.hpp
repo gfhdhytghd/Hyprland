@@ -254,7 +254,7 @@ namespace Screenshare {
 
         UP<CCursorshareSession> newCursorSession(wl_client* client, WP<CWLPointerResource> pointer);
 
-        void                    onOutputCommit(PHLMONITOR monitor, bool copyFBPrepared = true);
+        void                    onOutputCommit(PHLMONITOR monitor, bool copyFBPrepared = true, bool newContent = true);
         bool                    isOutputBeingSSd(PHLMONITOR monitor);
         bool                    isOutputDSBlocked(PHLMONITOR monitor);
         bool                    isOutputBeingCaptured(PHLMONITOR monitor);
