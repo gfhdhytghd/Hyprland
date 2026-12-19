@@ -32,6 +32,15 @@ UP<CFullscreenController>& Fullscreen::controller() {
     return p;
 }
 
+UP<Hyprutils::Utils::CScopeGuard> CFullscreenController::allowWindowPosSetting() {
+    ++m_windowPosSettingAllowances;
+    return makeUnique<Hyprutils::Utils::CScopeGuard>([this] { --m_windowPosSettingAllowances; });
+}
+
+bool CFullscreenController::windowPosSettingAllowed() const {
+    return m_windowPosSettingAllowances > 0;
+}
+
 bool CFullscreenController::isFullscreen(const PHLWINDOW window, const std::optional<eFullscreenMode> mode, const std::optional<bool> covering) {
     if (!window)
         return false;
@@ -480,11 +489,11 @@ void CFullscreenController::setFullscreenMode(const PHLWINDOW window, std::optio
             window->presentation().stageFullscreen();
 
         if (pinnedWindowRequetsInternalFS.value_or(false)) {
-            window->m_state &= ~Desktop::View::WINDOW_STATE_PINNED;
+            window->setPinned(false);
             window->fullscreenPolicy().setPinFullscreened(true);
             window->stateTracker().scheduleUpdate();
         } else if (!pinnedWindowRequetsInternalFS.value_or(true)) {
-            window->m_state |= Desktop::View::WINDOW_STATE_PINNED;
+            window->setPinned(true);
             window->fullscreenPolicy().setPinFullscreened(false);
             window->stateTracker().scheduleUpdate();
         } else if (!(*PALLOWPINFULLSCREEN)) {

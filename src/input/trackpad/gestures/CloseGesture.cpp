@@ -1,7 +1,6 @@
 #include "CloseGesture.hpp"
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 
-#include "../../../Compositor.hpp"
 #include "../../../render/Renderer.hpp"
 #include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../eventLoop/EventLoopTimer.hpp"
@@ -9,6 +8,7 @@
 #include "../../../config/shared/animation/AnimationTree.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../layout/target/Target.hpp"
+#include "../../../desktop/view/window/Window.hpp"
 
 #include <cmath>
 

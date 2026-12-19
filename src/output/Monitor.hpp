@@ -1,11 +1,9 @@
 #pragma once
 
 #include "../defines.hpp"
-#include <stack>
 #include <vector>
 #include "../SharedDefs.hpp"
 #include "../helpers/MiscFunctions.hpp"
-#include "../helpers/WLClasses.hpp"
 #include <array>
 #include <span>
 #include "../helpers/AnimatedVariable.hpp"
@@ -14,10 +12,8 @@
 #include "IMonitorQueryable.hpp"
 #include "MonitorTypes.hpp"
 
-#include <xf86drmMode.h>
 #include "MonitorZoomController.hpp"
 #include "../render/Texture.hpp"
-#include "../render/Framebuffer.hpp"
 #include "MonitorResources.hpp"
 #include "../helpers/time/Timer.hpp"
 #include "../helpers/math/Math.hpp"
@@ -40,6 +36,7 @@ class CSyncTimeline;
 namespace NColorManagement {
     struct SHardwareCM;
 }
+class CWLSurfaceResource;
 namespace EventLoop {
     class CEventLoopTimer;
 }
@@ -95,7 +92,6 @@ namespace Monitor {
 
         Vector2D                    m_position         = Vector2D(-1, -1); // means unset
         Vector2D                    m_xwaylandPosition = Vector2D(-1, -1); // means unset
-        Config::eAutoDirs           m_autoDir          = Config::DIR_AUTO_NONE;
         Vector2D                    m_size             = Vector2D(0, 0);
         Vector2D                    m_pixelSize        = Vector2D(0, 0);
         Vector2D                    m_transformedSize  = Vector2D(0, 0);
@@ -103,14 +99,11 @@ namespace Monitor {
         MONITORID                   m_id                     = MONITOR_INVALID;
         PHLWORKSPACE                m_activeWorkspace        = nullptr;
         PHLWORKSPACE                m_activeSpecialWorkspace = nullptr;
-        float                       m_setScale               = 1; // scale set by cfg
         float                       m_scale                  = 1; // real scale
 
         std::string                 m_name             = "";
         std::string                 m_description      = "";
         std::string                 m_shortDescription = "";
-
-        drmModeModeInfo             m_customDrmMode = {};
 
         Desktop::CReservedArea      m_reservedArea;
 
@@ -124,46 +117,41 @@ namespace Monitor {
         wl_output_transform         m_transform       = WL_OUTPUT_TRANSFORM_NORMAL;
         float                       m_xwaylandScale   = 1.f;
 
-        std::optional<Vector2D>     m_forceSize;
         SP<Aquamarine::SOutputMode> m_currentMode;
         SP<Aquamarine::CSwapchain>  m_cursorSwapchain;
-        uint32_t                    m_drmFormat     = DRM_FORMAT_INVALID;
-        uint32_t                    m_prevDrmFormat = DRM_FORMAT_INVALID;
+        uint32_t                    m_drmFormat = DRM_FORMAT_INVALID;
 
         CMonitorZoomController      m_zoomController;
         // the cursor zoom renderMonitor sampled for this frame, which both its cursor lock and the conversion bypass follow
-        float                          m_frameCursorZoom    = 1.F;
-        int                            m_damageBlinkCleanup = 0;
+        float                  m_frameCursorZoom    = 1.F;
+        int                    m_damageBlinkCleanup = 0;
 
-        bool                           m_appliedVCGTEnabled   = true;
-        uint16_t                       m_committedContentType = DRM_MODE_CONTENT_TYPE_GRAPHICS;
-        NTransferFunction::eTF         m_appliedGlobalSdrEotf = NTransferFunction::TF_DEFAULT;
-        bool                           m_dpmsStatus           = true;
-        bool                           m_vrrActive            = false; // this can be TRUE even if VRR is not active in the case that this display does not support it.
-        bool                           m_enabled10bit         = false; // as above, this can be TRUE even if 10 bit failed.
-        NCMType::eCMType               m_cmType               = NCMType::CM_SRGB;
-        NTransferFunction::eTF         m_sdrEotf              = NTransferFunction::TF_DEFAULT;
-        float                          m_sdrSaturation        = 1.0f;
-        float                          m_sdrBrightness        = 1.0f;
-        float                          m_sdrMinLuminance      = 0.2f;
-        int                            m_referenceLuminance   = -1;
-        bool                           m_createdByUser        = false;
-        bool                           m_isUnsafeFallback     = false;
+        bool                   m_appliedVCGTEnabled   = true;
+        uint16_t               m_committedContentType = DRM_MODE_CONTENT_TYPE_GRAPHICS;
+        NTransferFunction::eTF m_appliedGlobalSdrEotf = NTransferFunction::TF_DEFAULT;
+        bool                   m_dpmsStatus           = true;
+        bool                   m_vrrActive            = false; // this can be TRUE even if VRR is not active in the case that this display does not support it.
+        bool                   m_enabled10bit         = false; // as above, this can be TRUE even if 10 bit failed.
+        NCMType::eCMType       m_cmType               = NCMType::CM_SRGB;
+        NTransferFunction::eTF m_sdrEotf              = NTransferFunction::TF_DEFAULT;
+        float                  m_sdrSaturation        = 1.0f;
+        float                  m_sdrBrightness        = 1.0f;
+        float                  m_sdrMinLuminance      = 0.2f;
+        int                    m_referenceLuminance   = -1;
+        bool                   m_createdByUser        = false;
+        bool                   m_isUnsafeFallback     = false;
 
-        SP<EventLoop::CEventLoopTimer> m_dpmsRetryTimer;
+        bool                   m_pendingFrame    = false; // if we schedule a frame during rendering, reschedule it after
+        bool                   m_renderingActive = false;
 
-        bool                           m_pendingFrame    = false; // if we schedule a frame during rendering, reschedule it after
-        bool                           m_renderingActive = false;
+        CTimer                 m_lastPresentationTimer;
 
-        bool                           m_ratsScheduled = false;
-        CTimer                         m_lastPresentationTimer;
+        bool                   m_isBeingLeased = false;
 
-        bool                           m_isBeingLeased = false;
+        Config::CMonitorRule   m_activeMonitorRule;
 
-        Config::CMonitorRule           m_activeMonitorRule;
-
-        SP<Render::ITexture>           m_splash;
-        SP<Render::ITexture>           m_background;
+        SP<Render::ITexture>   m_splash;
+        SP<Render::ITexture>   m_background;
 
         // explicit sync
         Hyprutils::OS::CFileDescriptor m_inFence; // TODO: remove when aq uses CFileDescriptor
@@ -197,8 +185,6 @@ namespace Monitor {
 
         // for dpms off anim
         PHLANIMVAR<float> m_dpmsBlackOpacity;
-        bool              m_pendingDpmsAnimation        = false;
-        int               m_pendingDpmsAnimationCounter = 0;
 
         PHLANIMVAR<float> m_cursorZoom;
 
@@ -207,8 +193,6 @@ namespace Monitor {
 
         // for initial zoom anim
         PHLANIMVAR<float> m_zoomAnimProgress;
-        CTimer            m_newMonitorAnimTimer;
-        int               m_zoomAnimFrameCounter = 0;
 
         struct {
             bool canTear         = false;
@@ -297,13 +281,15 @@ namespace Monitor {
         };
 
         // methods
-        void         onConnect(bool noRule);
-        void         onDisconnect(bool destroy = false);
-        void         applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
-        void         addDamage(const pixman_region32_t* rg);
-        void         addDamage(const CRegion& rg);
-        void         addDamage(const CBox& box);
-        void         scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason = Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN);
+        void onConnect(bool noRule);
+        void onDisconnect(bool destroy = false);
+        void applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf);
+        void addDamage(const pixman_region32_t* rg);
+        void addDamage(const CRegion& rg);
+        void addDamage(const CBox& box);
+        void scheduleFrame(Aquamarine::IOutput::scheduleFrameReason reason = Aquamarine::IOutput::AQ_SCHEDULE_CLIENT_UNKNOWN);
+        // makes sure at least the next n frames are fully rendered
+        void         requestFullFrames(int n);
         bool         shouldSkipScheduleFrameOnMouseEvent();
         void         setMirror(const std::string&);
         bool         isMirror();
@@ -431,8 +417,7 @@ namespace Monitor {
         bool                                   ctmConvertsTo(const NColorManagement::PImageDescription& source, const NColorManagement::PImageDescription& target);
         bool                                   doesNoShaderCM();
 
-        bool                                   m_enabled             = false;
-        bool                                   m_renderingInitPassed = false;
+        bool                                   m_enabled = false;
 
         PHLWINDOWREF                           m_previousFSWindow;
         PHLWINDOWREF                           m_autoHDRWindow; // the fullscreen window auto HDR offers its HDR description to
@@ -441,12 +426,6 @@ namespace Monitor {
         bool                                   m_needsHDRupdate         = false;
         bool                                   m_hdrMetadataFromSurface = false;
         PHLWINDOWREF                           m_hdrMetadataWindow;
-
-        std::optional<dev_t>                   m_cachedAllocatorDRMDev;
-        std::optional<dev_t>                   m_cachedCompositorDRMDev;
-        int                                    m_cachedAllocatorDRMFD  = -1;
-        int                                    m_cachedCompositorDRMFD = -1;
-        std::optional<bool>                    m_cachedSameGPU;
 
         NColorManagement::PImageDescription    m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
         bool                                   m_noShaderCTM      = false; // sets drm CTM, restore needed
@@ -469,6 +448,23 @@ namespace Monitor {
         WP<Monitor::CMonitorResources>      resources();
 
       private:
+        std::optional<Vector2D> m_forceSize;
+        uint32_t                m_prevDrmFormat        = DRM_FORMAT_INVALID;
+        bool                    m_renderingInitPassed  = false;
+        int                     m_zoomAnimFrameCounter = 0;
+
+        // dpms
+        SP<EventLoop::CEventLoopTimer> m_dpmsRetryTimer;
+        bool                           m_pendingDpmsAnimation        = false;
+        int                            m_pendingDpmsAnimationCounter = 0;
+
+        // gpu topology cache
+        std::optional<dev_t>                       m_cachedAllocatorDRMDev;
+        std::optional<dev_t>                       m_cachedCompositorDRMDev;
+        int                                        m_cachedAllocatorDRMFD  = -1;
+        int                                        m_cachedCompositorDRMFD = -1;
+        std::optional<bool>                        m_cachedSameGPU;
+
         void                                       updateMatrix();
         Mat3x3                                     m_projMatrix;
         Mat3x3                                     m_projOutputMatrix;

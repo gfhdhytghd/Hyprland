@@ -6,13 +6,11 @@
 #include <unordered_map>
 
 #include "../View.hpp"
-#include "../../../config/shared/complex/ComplexDataTypes.hpp"
 #include "../../../macros/Enums.hpp"
 #include "../../../helpers/AnimatedVariable.hpp"
 #include "../../../macros.hpp"
 #include "../../DesktopTypes.hpp"
 #include "../../types/MultiAnimatedVariable.hpp"
-#include "../WLSurface.hpp"
 #include "../../../workspace/HLWorkspace.hpp"
 #include "../../rule/windowRule/WindowRuleApplicator.hpp"
 #include "../../../protocols/types/ContentType.hpp"
@@ -190,19 +188,13 @@ namespace Desktop::View {
         Vector2D      m_relativeCursorCoordsOnLastWarp = Vector2D(-1, -1);
 
         PHLWORKSPACE  m_workspace;
-        PHLMONITORREF m_monitor, m_prevMonitor;
+        PHLMONITORREF m_monitor;
 
         // for proper cycling. While cycling we can't just move the pointers, so we need to keep track of the last cycled window.
         PHLWINDOWREF m_lastCycledWindow;
 
         // Special render data, rules, etc
         UP<Desktop::Rule::CWindowRuleApplicator> m_ruleApplicator;
-
-        // for toplevel monitor events
-        MONITORID m_lastSurfaceMonitorID = -1;
-
-        // initial token. Will be unregistered on workspace change or timeout of 2 minutes
-        std::string m_initialWorkspaceToken = "";
 
         // For the noclosefor windowrule
         Time::steady_tp m_closeableSince = Time::steadyNow();
@@ -224,6 +216,7 @@ namespace Desktop::View {
         void                       onUnmap();
         void                       onMap();
         void                       setHidden(bool hidden);
+        void                       setPinned(bool pinned);
         bool                       isHidden() const;
         bool                       shouldBlur() const;
         bool                       shouldBlur(const Render::SWindowRenderPresentation& presentation) const;
@@ -284,6 +277,14 @@ namespace Desktop::View {
         PHLWINDOWREF m_self;
 
       private:
+        PHLMONITORREF m_prevMonitor;
+
+        // for toplevel monitor events
+        MONITORID m_lastSurfaceMonitorID = -1;
+
+        // initial token. Will be unregistered on workspace change or timeout of 2 minutes
+        std::string m_initialWorkspaceToken = "";
+
         struct SPendingGeometry {
             CBox box;
             bool warp  = false;

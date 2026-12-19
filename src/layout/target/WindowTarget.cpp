@@ -11,7 +11,6 @@
 #include "../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../output/MonitorWindowTransaction.hpp"
-#include "../../Compositor.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../desktop/state/FloatState.hpp"
 #include "../../desktop/state/FocusState.hpp"
@@ -105,7 +104,7 @@ void CWindowTarget::updatePos(uint8_t flags) {
 
     // prevent re-setting a covering FS window's pos after it is set by the FS calls
     if (m_window && Fullscreen::controller()->isFullscreen(effectiveWindow(), std::nullopt, true)) {
-        if (!Fullscreen::controller()->m_windowPosSettingQueued)
+        if (!Fullscreen::controller()->windowPosSettingAllowed())
             return;
     }
 
@@ -296,7 +295,7 @@ void CWindowTarget::setFloating(bool x) {
     m_cantLockCursor = false;
 
     m_floating = x;
-    m_window->m_state &= ~Desktop::View::WINDOW_STATE_PINNED;
+    m_window->setPinned(false);
     m_window->stateTracker().scheduleUpdate();
 
     m_window->m_ruleApplicator->propertiesChanged(Desktop::Rule::RULE_PROP_FLOATING);

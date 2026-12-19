@@ -16,6 +16,7 @@
 #include "devices/IHID.hpp"
 #include "sessionLock/SessionLockManager.hpp"
 #include "wlr-layer-shell-unstable-v1.hpp"
+#include "../desktop/view/window/Window.hpp"
 #include <algorithm>
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <ranges>
@@ -352,6 +353,26 @@ void CSeatManager::sendKeyboardMods(uint32_t depressed, uint32_t latched, uint32
 
 bool CSeatManager::pointerFocusInTree(SP<CWLSurfaceResource> root) const {
     return surfaceInTree(root, m_state.pointerFocus.lock());
+}
+
+const CSeatManager::SState& CSeatManager::state() const {
+    return m_state;
+}
+
+void CSeatManager::forgetKeyboardFocus() {
+    m_state.keyboardFocus.reset();
+    m_state.keyboardFocusResource.reset();
+}
+
+void CSeatManager::forgetPointerFocus() {
+    m_state.pointerFocus.reset();
+    m_state.pointerFocusResource.reset();
+}
+
+void CSeatManager::clearPointerFocusKeepDnd() {
+    const auto LASTDNDFOCUS = m_state.dndPointerFocus;
+    setPointerFocus(nullptr, {});
+    m_state.dndPointerFocus = LASTDNDFOCUS;
 }
 
 void CSeatManager::setPointerFocus(SP<CWLSurfaceResource> surf, const Vector2D& local) {
@@ -909,7 +930,7 @@ void CSeatGrab::remove(SP<CWLSurfaceResource> surf) {
             return focus && focus == surf;
         return surfaceInTree(surf, focus) && !accepts(focus);
     };
-    const auto& state = Seat::mgr()->m_state;
+    const auto& state = Seat::mgr()->state();
     Seat::mgr()->refocusGrab(m_keyboard && lostFocus(state.keyboardFocus.lock()), m_pointer && lostFocus(state.pointerFocus.lock()));
 }
 

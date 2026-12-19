@@ -1,6 +1,5 @@
 #include "Overlay.hpp"
 #include "config/ConfigValue.hpp"
-#include "../Compositor.hpp"
 #include "../render/pass/RectPassElement.hpp"
 #include "../render/pass/TexPassElement.hpp"
 #include "../render/Renderer.hpp"
@@ -181,7 +180,10 @@ void CMonitorOverlay::frameData(PHLMONITOR pMonitor) {
     }
 
     // anim data too
-    const auto PMONITORFORTICKS = Render::renderer()->m_mostHzMonitor ? Render::renderer()->m_mostHzMonitor.lock() : Desktop::focusState()->monitor();
+    auto PMONITORFORTICKS = State::monitorState()->mostHzMonitor();
+    if (!PMONITORFORTICKS)
+        PMONITORFORTICKS = Desktop::focusState()->monitor();
+
     if (PMONITORFORTICKS && PMONITORFORTICKS == pMonitor) {
         const auto TICKLIMIT = std::max<size_t>(1, sc<size_t>(std::ceil(std::max(1.F, PMONITORFORTICKS->m_refreshRate))));
 

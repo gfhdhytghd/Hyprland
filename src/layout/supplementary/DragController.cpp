@@ -7,7 +7,6 @@
 #include "../space/Space.hpp"
 #include "../target/WindowTarget.hpp"
 
-#include "../../Compositor.hpp"
 #include "../../seat/SeatManager.hpp"
 #include "../../pointer/PointerManager.hpp"
 #include "../../pointer/cursor/CursorShapeOverrideController.hpp"
@@ -17,6 +16,9 @@
 #include "../../desktop/view/Group.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../state/MonitorState.hpp"
+#include "../../desktop/view/window/Window.hpp"
+#include "../../desktop/state/ViewState.hpp"
+#include "../../keybinds/Manager.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <string_view>
@@ -383,7 +385,8 @@ void CDragStateController::mouseMove(const Vector2D& mousePos) {
 
     const auto  TIMERDELTA    = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - TIMER).count();
     const auto  MSDELTA       = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - MSTIMER).count();
-    const auto  MSMONITOR     = 1000.0 / (Render::renderer()->m_mostHzMonitor ? Render::renderer()->m_mostHzMonitor->m_refreshRate : 60.0);
+    const auto  MOSTHZMONITOR = State::monitorState()->mostHzMonitor();
+    const auto  MSMONITOR     = 1000.0 / (MOSTHZMONITOR ? MOSTHZMONITOR->m_refreshRate : 60.0);
     static int  totalMs       = 0;
     bool        canSkipUpdate = true;
 

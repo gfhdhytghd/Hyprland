@@ -33,7 +33,6 @@
 #include "../../state/WindowFadeout.hpp"
 #include "../../state/WindowState.hpp"
 #include "../../history/WindowHistoryTracker.hpp"
-#include "../../../Compositor.hpp"
 #include "../../../render/decorations/CHyprGroupBarDecoration.hpp"
 #include "../../../config/ConfigValue.hpp"
 #include "../../../config/shared/actions/ConfigActions.hpp"
@@ -68,6 +67,7 @@
 #include "../../../layout/target/WindowGroupTarget.hpp"
 #include "../../../output/MonitorWindowTransaction.hpp"
 #include "../../../event/EventBus.hpp"
+#include "../../state/ViewState.hpp"
 
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/string/Numeric.hpp>
@@ -97,10 +97,6 @@ static Layout::eRectCorner backendResizeEdgeToCorner(eBackendResizeEdge edge) {
 
     return Layout::CORNER_NONE;
 }
-
-//
-#define COMMA ,
-//
 
 PHLWINDOW CWindow::create(UP<IWindowBackend> backend) {
     if (!backend)
@@ -613,6 +609,13 @@ void CWindow::setHidden(bool hidden) {
 
 bool CWindow::isHidden() const {
     return m_hidden;
+}
+
+void CWindow::setPinned(bool pinned) {
+    if (pinned)
+        m_state |= WINDOW_STATE_PINNED;
+    else
+        m_state &= ~WINDOW_STATE_PINNED;
 }
 
 bool CWindow::shouldBlur() const {
@@ -1306,10 +1309,7 @@ void CWindow::mapWindow() {
         else
             m_state &= ~WINDOW_STATE_NO_INITIAL_FOCUS;
 
-        if (m_ruleApplicator->static_.pin.value_or(sc<bool>(m_state & WINDOW_STATE_PINNED)))
-            m_state |= WINDOW_STATE_PINNED;
-        else
-            m_state &= ~WINDOW_STATE_PINNED;
+        setPinned(m_ruleApplicator->static_.pin.value_or(sc<bool>(m_state & WINDOW_STATE_PINNED)));
 
         if (m_ruleApplicator->static_.fullscreenStateClient || m_ruleApplicator->static_.fullscreenStateInternal) {
             requestedFSState = Fullscreen::SFullscreenMode{
@@ -1366,7 +1366,7 @@ void CWindow::mapWindow() {
 
     // disallow tiled pinned
     if ((m_state & WINDOW_STATE_PINNED) && !m_target->floating())
-        m_state &= ~WINDOW_STATE_PINNED;
+        setPinned(false);
 
     CVarList2 WORKSPACEARGS = CVarList2(std::move(requestedWorkspace), 0, ' ', false, false);
 

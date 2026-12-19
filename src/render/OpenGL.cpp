@@ -64,6 +64,7 @@
 #include "Texture.hpp"
 #include "gl/GLFramebuffer.hpp"
 #include "gl/GLTexture.hpp"
+#include "../desktop/view/window/Window.hpp"
 
 using namespace Hyprutils::OS;
 using namespace NColorManagement;
@@ -522,8 +523,6 @@ CHyprOpenGLImpl::~CHyprOpenGLImpl() {
     // created by initShaders()
     Render::shaderLoader().reset();
 
-    m_monitorBGFBs.clear();
-
     if (m_eglDisplay && m_eglContext != EGL_NO_CONTEXT)
         eglDestroyContext(m_eglDisplay, m_eglContext);
 
@@ -860,9 +859,8 @@ bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CReg
 
     ctx.m_gl.fakeFrame = !!fb;
 
-    if (!ctx.readOnlyEffects() && Render::renderer()->m_reloadScreenShader) {
-        Render::renderer()->m_reloadScreenShader = false;
-        static auto PSHADER                      = CConfigValue<std::string>("decoration:screen_shader");
+    if (!ctx.readOnlyEffects() && Render::renderer()->consumeScreenShaderReload()) {
+        static auto PSHADER = CConfigValue<std::string>("decoration:screen_shader");
         applyScreenShader(*PSHADER);
     }
 
@@ -1491,8 +1489,8 @@ WP<CShader> CHyprOpenGLImpl::renderScreenShaderInternal(CRenderContext& ctx) {
     shader->setUniformFloat(SHADER_POINTER_INACTIVE_TIMEOUT, *PCURSORTIMEOUT);
     shader->setUniformInt(SHADER_POINTER_HIDDEN, Render::renderer()->m_cursorHiddenByCondition);
     shader->setUniformInt(SHADER_POINTER_KILLING, Input::mgr()->getClickMode() == CLICKMODE_KILL);
-    shader->setUniformInt(SHADER_POINTER_SHAPE, Render::renderer()->m_lastCursorData.shape);
-    shader->setUniformInt(SHADER_POINTER_SHAPE_PREVIOUS, Render::renderer()->m_lastCursorData.shapePrevious);
+    shader->setUniformInt(SHADER_POINTER_SHAPE, Render::renderer()->lastCursorData().shape);
+    shader->setUniformInt(SHADER_POINTER_SHAPE_PREVIOUS, Render::renderer()->lastCursorData().shapePrevious);
     shader->setUniformFloat(SHADER_POINTER_SIZE, Pointer::Cursor::mgr()->getScaledSize());
 
     if (*PDT == 0) {
@@ -1517,7 +1515,7 @@ WP<CShader> CHyprOpenGLImpl::renderScreenShaderInternal(CRenderContext& ctx) {
         shader->setUniformInt(SHADER_POINTER_PRESSED_TOUCHED, m_pressedHistoryTouched);
 
         shader->setUniformFloat(SHADER_POINTER_LAST_ACTIVE, Input::mgr()->m_lastCursorMovement.getSeconds());
-        shader->setUniformFloat(SHADER_POINTER_SWITCH_TIME, Render::renderer()->m_lastCursorData.switchedTimer.getSeconds());
+        shader->setUniformFloat(SHADER_POINTER_SWITCH_TIME, Render::renderer()->lastCursorData().switchedTimer.getSeconds());
 
     } else {
         shader->setUniformFloat2(SHADER_POINTER, 0.f, 0.f);
@@ -2192,99 +2190,25 @@ static SShaderVariant getDecoVariant(CRenderContext& ctx) {
     return {.features = features, .sourceTF = settings.sourceTF, .targetTF = settings.targetTF};
 }
 
+// normalizes the angle to [0, 360) degrees, in radians
+static float normalizedGradientAngle(float angle) {
+    return sc<int>(angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0);
+}
+
+static void setGradientUniforms(WP<CShader> shader, const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp) {
+    shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
+    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
+    shader->setUniformFloat(SHADER_ANGLE, normalizedGradientAngle(grad1.m_angle));
+
+    if (!grad2.m_colorsOkLabA.empty())
+        shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
+    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
+    shader->setUniformFloat(SHADER_ANGLE2, normalizedGradientAngle(grad2.m_angle));
+    shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
+}
+
 void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const Config::CGradientValueData& grad, SBorderRenderData data) {
-    auto& m_renderData = ctx.m_data;
-    RASSERT((box.width > 0 && box.height > 0), "Tried to render rect with width/height < 0!");
-    RASSERT(m_renderData.pMonitor, "Tried to render rect without begin()!");
-
-    TRACY_GPU_ZONE("RenderBorder");
-
-    if (ctx.m_data.damage.empty())
-        return;
-
-    CBox innerBox = box;
-    ctx.m_data.renderModif.applyToBox(innerBox);
-
-    if (data.borderSize < 1)
-        return;
-
-    int scaledBorderSize = borderSizeInPixels(data.borderSize, m_renderData.pMonitor->m_scale);
-    scaledBorderSize     = std::round(scaledBorderSize * ctx.m_data.renderModif.combinedScale());
-
-    // adjust box
-    CBox newBox = innerBox;
-    newBox.x -= scaledBorderSize;
-    newBox.y -= scaledBorderSize;
-    newBox.width += 2 * scaledBorderSize;
-    newBox.height += 2 * scaledBorderSize;
-
-    const auto  round      = data.round.expanded(scaledBorderSize).clamped(newBox.size());
-    const auto  outerRound = data.outerRound == Math::SCornerRadii{-1.F} ? round : data.outerRound.clamped(newBox.size());
-
-    const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
-
-    const auto  BLEND = m_blend;
-
-    WP<CShader> shader;
-
-    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
-    if (!skipCM) {
-        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, getDecoVariant(ctx)));
-        if (!shader)
-            return;
-        passCMUniforms(ctx, shader, DEFAULT_SRGB_IMAGE_DESCRIPTION);
-    } else
-        shader = useShader(getShaderVariant(SH_FRAG_BORDER1, SH_FEAT_ROUNDING | globalFeatures(ctx)));
-
-    if (!shader)
-        return;
-
-    blend(true);
-
-    shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-    shader->setUniform4fv(SHADER_GRADIENT, grad.m_colorsOkLabA.size() / 4, grad.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    shader->setUniformFloat(SHADER_ALPHA, data.a);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, 0);
-
-    // Transformed sources are drawn into a cropped canvas, but the gradient stays monitor-relative.
-    const auto MONITOR_OFFSET = m_renderData.renderingTransformedSource ? box.pos() - innerBox.pos() : Vector2D{};
-    const auto GRADIENT_UV    = resolveBorderGradientUV(newBox, m_renderData.pMonitor->m_transformedSize, grad.m_wholeMonitor, MONITOR_OFFSET);
-    shader->setUniformFloat4(SHADER_GRADIENT_UV, GRADIENT_UV.x, GRADIENT_UV.y, GRADIENT_UV.w, GRADIENT_UV.h);
-    shader->setUniformFloat4(SHADER_GRADIENT2_UV, 0.F, 0.F, 1.F, 1.F);
-
-    const auto TOPLEFT  = newBox.pos();
-    const auto FULLSIZE = newBox.size();
-
-    shader->setUniformFloat2(SHADER_TOP_LEFT, sc<float>(TOPLEFT.x), sc<float>(TOPLEFT.y));
-    shader->setUniformFloat2(SHADER_FULL_SIZE, sc<float>(FULLSIZE.x), sc<float>(FULLSIZE.y));
-    shader->setUniformFloat2(SHADER_FULL_SIZE_UNTRANSFORMED, sc<float>(newBox.width), sc<float>(newBox.height));
-    shader->setUniformFloat4(SHADER_RADIUS, round.topLeft, round.topRight, round.bottomRight, round.bottomLeft);
-    shader->setUniformFloat4(SHADER_RADIUS_OUTER, outerRound.topLeft, outerRound.topRight, outerRound.bottomRight, outerRound.bottomLeft);
-    shader->setUniformFloat(SHADER_ROUNDING_POWER, data.roundingPower);
-    shader->setUniformFloat(SHADER_THICK, scaledBorderSize);
-
-    Render::GL::gl()->m_proc.glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_VAO));
-
-    // calculate the border's region, which we need to render over. No need to run the shader on
-    // things outside there
-    CRegion borderRegion = ctx.m_data.damage.copy().intersect(newBox);
-    borderRegion.subtract(innerBox.copy().expand(-scaledBorderSize - std::max(round.max(), outerRound.max())));
-
-    if (ctx.m_data.clipBox.width != 0 && ctx.m_data.clipBox.height != 0)
-        borderRegion.intersect(ctx.m_data.clipBox);
-
-    if (!borderRegion.empty()) {
-        borderRegion.forEachRect([this, &ctx](const auto& RECT) {
-            scissor(ctx, &RECT, ctx.m_data.transformDamage);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        });
-    }
-
-    Render::GL::gl()->m_proc.glBindVertexArray(0);
-
-    blend(BLEND);
+    renderBorder(ctx, box, grad, Config::CGradientValueData{}, 0.F, data);
 }
 
 void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const Config::CGradientValueData& grad1, const Config::CGradientValueData& grad2, float lerp,
@@ -2337,16 +2261,10 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     blend(true);
 
     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
-    shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    if (!grad2.m_colorsOkLabA.empty())
-        shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    setGradientUniforms(shader, grad1, grad2, lerp);
     shader->setUniformFloat(SHADER_ALPHA, data.a);
-    shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
+    // Transformed sources are drawn into a cropped canvas, but the gradient stays monitor-relative.
     const auto MONITOR_OFFSET = m_renderData.renderingTransformedSource ? box.pos() - innerBox.pos() : Vector2D{};
     const auto GRADIENT_UV    = resolveBorderGradientUV(newBox, m_renderData.pMonitor->m_transformedSize, grad1.m_wholeMonitor, MONITOR_OFFSET);
     const auto GRADIENT2_UV   = resolveBorderGradientUV(newBox, m_renderData.pMonitor->m_transformedSize, grad2.m_wholeMonitor, MONITOR_OFFSET);
@@ -2433,15 +2351,8 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     shader->setUniformFloat4(SHADER_COLOR, color.r, color.g, color.b, color.a);
 
-    shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    if (!grad2.m_colorsOkLabA.empty())
-        shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    setGradientUniforms(shader, grad1, grad2, lerp);
     shader->setUniformFloat(SHADER_ALPHA, a);
-    shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
     const auto TOPLEFT     = Vector2D(range, range);
     const auto BOTTOMRIGHT = Vector2D(newBox.width - range, newBox.height - range);
@@ -2553,15 +2464,8 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
 
     shader->setUniformFloat4(SHADER_COLOR, color.r, color.g, color.b, color.a);
 
-    shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE, sc<int>(grad1.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
-    if (!grad2.m_colorsOkLabA.empty())
-        shader->setUniform4fv(SHADER_GRADIENT2, grad2.m_colorsOkLabA.size() / 4, grad2.m_colorsOkLabA);
-    shader->setUniformInt(SHADER_GRADIENT2_LENGTH, grad2.m_colorsOkLabA.size() / 4);
-    shader->setUniformFloat(SHADER_ANGLE2, sc<int>(grad2.m_angle / (std::numbers::pi / 180.0)) % 360 * (std::numbers::pi / 180.0));
+    setGradientUniforms(shader, grad1, grad2, lerp);
     shader->setUniformFloat(SHADER_ALPHA, a);
-    shader->setUniformFloat(SHADER_GRADIENT_LERP, lerp);
 
     const auto TOPLEFT     = Vector2D(0, 0);
     const auto BOTTOMRIGHT = Vector2D(newBox.width, newBox.height);
@@ -2641,22 +2545,6 @@ WP<CShader> CHyprOpenGLImpl::useShader(WP<CShader> prog) {
     m_currentProgram = prog->program();
 
     return prog;
-}
-
-void CHyprOpenGLImpl::destroyMonitorResources(PHLMONITORREF pMonitor) {
-    makeEGLCurrent();
-
-    if (!Render::GL::gl())
-        return;
-
-    auto TEXIT = Render::GL::gl()->m_monitorBGFBs.find(pMonitor);
-    if (TEXIT != Render::GL::gl()->m_monitorBGFBs.end()) {
-        TEXIT->second.reset();
-        Render::GL::gl()->m_monitorBGFBs.erase(TEXIT);
-    }
-
-    if (pMonitor)
-        LOG(Log::DEBUG, "Monitor {} -> destroyed all render data", pMonitor->m_name);
 }
 
 void CHyprOpenGLImpl::renderOffToMain(CRenderContext& ctx, SP<IFramebuffer> off) {

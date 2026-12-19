@@ -1,5 +1,4 @@
 #include "FocusGrab.hpp"
-#include "../Compositor.hpp"
 #include <hyprland-focus-grab-v1.hpp>
 #include "../input/InputManager.hpp"
 #include "../seat/SeatManager.hpp"
@@ -92,7 +91,7 @@ void CFocusGrab::eraseSurface(SP<CWLSurfaceResource> surface) {
 }
 
 void CFocusGrab::refocusKeyboard() {
-    auto keyboardSurface = Seat::mgr()->m_state.keyboardFocus;
+    auto keyboardSurface = Seat::mgr()->state().keyboardFocus;
     if (keyboardSurface && isSurfaceCommitted(keyboardSurface.lock()))
         return;
 

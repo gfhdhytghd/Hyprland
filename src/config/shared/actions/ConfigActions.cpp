@@ -54,6 +54,16 @@ UP<CActionState>& Actions::state() {
     return p;
 }
 
+static bool resolveToggle(eTogglableAction action, bool current) {
+    switch (action) {
+        case TOGGLE_ACTION_ENABLE: return true;
+        case TOGGLE_ACTION_DISABLE: return false;
+        case TOGGLE_ACTION_TOGGLE: break;
+    }
+
+    return !current;
+}
+
 static PHLWINDOW xtract(std::optional<PHLWINDOW> window) {
     return window.value_or(Desktop::focusState()->window());
 }
@@ -88,9 +98,7 @@ static void switchToWindow(PHLWINDOW PWINDOWTOCHANGETO, bool forceFSCycle = fals
         PWINDOWTOCHANGETO->warpCursor();
 
         if (*PNOWARPS == 0 || *PFOLLOWMOUSE < 2) {
-            Input::mgr()->m_forcedFocus = PWINDOWTOCHANGETO;
-            Input::mgr()->simulateMouseMovement();
-            Input::mgr()->m_forcedFocus.reset();
+            Input::mgr()->refocusForced(PWINDOWTOCHANGETO);
         }
 
         if (PLASTWINDOW && PLASTWINDOW->m_monitor != PWINDOWTOCHANGETO->m_monitor) {
@@ -125,9 +133,7 @@ static bool tryMoveFocusToMonitor(PHLMONITOR monitor) {
         PNEWWINDOW->warpCursor();
 
         if (*PNOWARPS == 0 || *PFOLLOWMOUSE < 2) {
-            Input::mgr()->m_forcedFocus = PNEWWINDOW;
-            Input::mgr()->simulateMouseMovement();
-            Input::mgr()->m_forcedFocus.reset();
+            Input::mgr()->refocusForced(PNEWWINDOW);
         }
     } else {
         Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_KEYBIND);
@@ -229,12 +235,7 @@ ActionResult Actions::floatWindow(eTogglableAction action, std::optional<PHLWIND
     if (!window)
         return {};
 
-    bool wantFloat = false;
-    switch (action) {
-        case TOGGLE_ACTION_TOGGLE: wantFloat = !window->isFloating(); break;
-        case TOGGLE_ACTION_ENABLE: wantFloat = true; break;
-        case TOGGLE_ACTION_DISABLE: wantFloat = false; break;
-    }
+    const bool wantFloat = resolveToggle(action, window->isFloating());
 
     if (wantFloat == window->isFloating())
         return {};
@@ -262,12 +263,7 @@ ActionResult Actions::pseudoWindow(eTogglableAction action, std::optional<PHLWIN
     if (!window)
         return {};
 
-    bool wantPseudo = false;
-    switch (action) {
-        case TOGGLE_ACTION_TOGGLE: wantPseudo = !window->layoutTarget()->isPseudo(); break;
-        case TOGGLE_ACTION_ENABLE: wantPseudo = true; break;
-        case TOGGLE_ACTION_DISABLE: wantPseudo = false; break;
-    }
+    const bool wantPseudo = resolveToggle(action, window->layoutTarget()->isPseudo());
 
     window->layoutTarget()->setPseudo(wantPseudo);
 
@@ -283,12 +279,7 @@ ActionResult Actions::pinWindow(eTogglableAction action, std::optional<PHLWINDOW
         return actionError("Window does not qualify to be pinned", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
     const bool PINNED  = sc<bool>(window->m_state & Desktop::View::WINDOW_STATE_PINNED);
-    bool       wantPin = false;
-    switch (action) {
-        case TOGGLE_ACTION_TOGGLE: wantPin = !PINNED; break;
-        case TOGGLE_ACTION_ENABLE: wantPin = true; break;
-        case TOGGLE_ACTION_DISABLE: wantPin = false; break;
-    }
+    const bool wantPin = resolveToggle(action, PINNED);
 
     if (wantPin == PINNED)
         return {};
@@ -305,10 +296,7 @@ ActionResult Actions::pinWindow(eTogglableAction action, std::optional<PHLWINDOW
     if (!LAYOUTTARGET)
         return actionError("Window has no layout target", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
-    if (wantPin)
-        window->m_state |= Desktop::View::WINDOW_STATE_PINNED;
-    else
-        window->m_state &= ~Desktop::View::WINDOW_STATE_PINNED;
+    window->setPinned(wantPin);
     window->stateTracker().scheduleUpdate();
     window->updateFullscreenInputState();
     window->presentation().setFullscreenAlpha(window->isBlockedByFullscreen() ? 0.F : 1.F);
@@ -1140,7 +1128,7 @@ ActionResult Actions::changeWorkspace(PHLWORKSPACE ws, bool noFocus) {
 
     if (WARP > 0) {
         auto PLAST     = ws->getLastFocusedWindow();
-        auto HLSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
+        auto HLSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->state().pointerFocus.lock());
 
         if (PLAST && (!HLSurface || HLSurface->view()->type() == Desktop::View::VIEW_TYPE_WINDOW))
             PLAST->warpCursor(WARP == 2);
@@ -1255,7 +1243,7 @@ ActionResult Actions::toggleSpecial(PHLWORKSPACE special) {
 
     if (*PWARPONTOGGLESPECIAL > 0) {
         auto PLAST     = focusedWorkspace->getLastFocusedWindow();
-        auto HLSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
+        auto HLSurface = Desktop::View::CWLSurface::fromResource(Seat::mgr()->state().pointerFocus.lock());
 
         if (PLAST && (!HLSurface || HLSurface->view()->type() == Desktop::View::VIEW_TYPE_WINDOW))
             PLAST->warpCursor(*PWARPONTOGGLESPECIAL == 2);
@@ -1355,12 +1343,7 @@ ActionResult Actions::dpms(eTogglableAction action, std::optional<PHLMONITOR> mo
         if (mon.has_value() && m != mon.value())
             continue;
 
-        bool enable = false;
-        switch (action) {
-            case TOGGLE_ACTION_TOGGLE: enable = !m->m_dpmsStatus; break;
-            case TOGGLE_ACTION_ENABLE: enable = true; break;
-            case TOGGLE_ACTION_DISABLE: enable = false; break;
-        }
+        const bool enable = resolveToggle(action, m->m_dpmsStatus);
 
         m->setDPMS(enable);
         Core::compositor()->m_dpmsStateOn = enable;
@@ -1389,11 +1372,7 @@ ActionResult Actions::lockGroup(eTogglableAction action, std::optional<PHLWINDOW
     if (!PWINDOW->grouping().group())
         return actionError("Window not in a group", eActionErrorLevel::WARNING, eActionErrorCode::INVALID_STATE);
 
-    switch (action) {
-        case TOGGLE_ACTION_TOGGLE: PWINDOW->grouping().group()->setLocked(!PWINDOW->grouping().group()->locked()); break;
-        case TOGGLE_ACTION_ENABLE: PWINDOW->grouping().group()->setLocked(true); break;
-        case TOGGLE_ACTION_DISABLE: PWINDOW->grouping().group()->setLocked(false); break;
-    }
+    PWINDOW->grouping().group()->setLocked(resolveToggle(action, PWINDOW->grouping().group()->locked()));
 
     PWINDOW->presentation().refreshValues();
 
@@ -1401,11 +1380,7 @@ ActionResult Actions::lockGroup(eTogglableAction action, std::optional<PHLWINDOW
 }
 
 ActionResult Actions::lockAllGroups(eTogglableAction action) {
-    switch (action) {
-        case TOGGLE_ACTION_TOGGLE: Desktop::windowState()->setGroupsLocked(!Desktop::windowState()->groupsLocked()); break;
-        case TOGGLE_ACTION_ENABLE: Desktop::windowState()->setGroupsLocked(true); break;
-        case TOGGLE_ACTION_DISABLE: Desktop::windowState()->setGroupsLocked(false); break;
-    }
+    Desktop::windowState()->setGroupsLocked(resolveToggle(action, Desktop::windowState()->groupsLocked()));
 
     IPC::Socket2::sock()->postEvent({.event = "lockgroups", .data = Desktop::windowState()->groupsLocked() ? "1" : "0"});
     Desktop::globalWindowController()->updateAllWindowsDecorations();
@@ -1562,11 +1537,7 @@ ActionResult Actions::denyWindowFromGroup(eTogglableAction action) {
     if (!PWINDOW || !PWINDOW->grouping().group())
         return {};
 
-    switch (action) {
-        case TOGGLE_ACTION_TOGGLE: PWINDOW->grouping().group()->setDenied(!PWINDOW->grouping().group()->denied()); break;
-        case TOGGLE_ACTION_ENABLE: PWINDOW->grouping().group()->setDenied(true); break;
-        case TOGGLE_ACTION_DISABLE: PWINDOW->grouping().group()->setDenied(false); break;
-    }
+    PWINDOW->grouping().group()->setDenied(resolveToggle(action, PWINDOW->grouping().group()->denied()));
 
     PWINDOW->presentation().refreshValues();
 
@@ -1585,8 +1556,8 @@ ActionResult Actions::pass(std::optional<PHLWINDOW> w) {
 
     const auto& S             = *Config::Actions::state();
     const auto  XWTOXW        = window->backend().isX11() && Desktop::focusState()->window() && Desktop::focusState()->window()->backend().isX11();
-    const auto  LASTMOUSESURF = Seat::mgr()->m_state.pointerFocus.lock();
-    const auto  LASTKBSURF    = Seat::mgr()->m_state.keyboardFocus.lock();
+    const auto  LASTMOUSESURF = Seat::mgr()->state().pointerFocus.lock();
+    const auto  LASTKBSURF    = Seat::mgr()->state().keyboardFocus.lock();
 
     if (!XWTOXW) {
         if (S.m_lastCode != 0)
@@ -1621,13 +1592,10 @@ ActionResult Actions::pass(std::optional<PHLWINDOW> w) {
         return {};
 
     if (window->backend().isX11()) {
-        if (S.m_lastCode != 0) {
-            Seat::mgr()->m_state.keyboardFocus.reset();
-            Seat::mgr()->m_state.keyboardFocusResource.reset();
-        } else {
-            Seat::mgr()->m_state.pointerFocus.reset();
-            Seat::mgr()->m_state.pointerFocusResource.reset();
-        }
+        if (S.m_lastCode != 0)
+            Seat::mgr()->forgetKeyboardFocus();
+        else
+            Seat::mgr()->forgetPointerFocus();
     }
 
     const auto SL = window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - Input::mgr()->getMouseCoordsInternal();
@@ -1695,13 +1663,10 @@ ActionResult Actions::pass(Input::ModifierMask modMask, uint32_t key, std::optio
         return {};
 
     if (window->backend().isX11()) {
-        if (!isMouse) {
-            Seat::mgr()->m_state.keyboardFocus.reset();
-            Seat::mgr()->m_state.keyboardFocusResource.reset();
-        } else {
-            Seat::mgr()->m_state.pointerFocus.reset();
-            Seat::mgr()->m_state.pointerFocusResource.reset();
-        }
+        if (!isMouse)
+            Seat::mgr()->forgetKeyboardFocus();
+        else
+            Seat::mgr()->forgetPointerFocus();
     }
 
     const auto SL = window->position(Desktop::View::IGeometric::GEOMETRIC_GOAL) - Input::mgr()->getMouseCoordsInternal();

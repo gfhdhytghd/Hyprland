@@ -1133,11 +1133,18 @@ SP<Render::ITexture> CPointerManager::cursorTextureForImage(SCursorImageData& im
     return m_currentCursorImage.surface ? m_currentCursorImage.surface->resource()->m_current.texture : nullptr;
 }
 
+static void onActivityAndWakeDpms() {
+    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
+
+    PROTO::idle->onActivity();
+
+    if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
+        Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+}
+
 void CPointerManager::attachPointer(SP<IPointer> pointer) {
     if (!pointer)
         return;
-
-    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
 
     //
     auto listener = m_pointerListeners.emplace_back(makeShared<SPointerListener>());
@@ -1148,19 +1155,13 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
     listener->motion  = pointer->m_pointerEvents.motion.listen([](const IPointer::SMotionEvent& event) {
         Input::mgr()->onMouseMoved(event);
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->motionAbsolute = pointer->m_pointerEvents.motionAbsolute.listen([](const IPointer::SMotionAbsoluteEvent& event) {
         Input::mgr()->onMouseWarp(event);
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->button = pointer->m_pointerEvents.button.listen([weak = WP<IPointer>(pointer)](const IPointer::SButtonEvent& event) {
@@ -1177,10 +1178,7 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
     listener->swipeBegin = pointer->m_pointerEvents.swipeBegin.listen([](const IPointer::SSwipeBeginEvent& event) {
         Input::mgr()->onSwipeBegin(event);
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->swipeEnd = pointer->m_pointerEvents.swipeEnd.listen([](const IPointer::SSwipeEndEvent& event) {
@@ -1196,10 +1194,7 @@ void CPointerManager::attachPointer(SP<IPointer> pointer) {
     listener->pinchBegin = pointer->m_pointerEvents.pinchBegin.listen([](const IPointer::SPinchBeginEvent& event) {
         Input::mgr()->onPinchBegin(event);
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->pinchEnd = pointer->m_pointerEvents.pinchEnd.listen([](const IPointer::SPinchEndEvent& event) {
@@ -1231,8 +1226,6 @@ void CPointerManager::attachTouch(SP<ITouch> touch) {
     if (!touch)
         return;
 
-    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
-
     //
     auto listener = m_touchListeners.emplace_back(makeShared<STouchListener>());
 
@@ -1243,10 +1236,7 @@ void CPointerManager::attachTouch(SP<ITouch> touch) {
     listener->down = touch->m_touchEvents.down.listen([](const ITouch::SDownEvent& event) {
         Input::mgr()->onTouchDown(event);
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->up = touch->m_touchEvents.up.listen([weak = WP<ITouch>(touch)](const ITouch::SUpEvent& event) {
@@ -1270,8 +1260,6 @@ void CPointerManager::attachTablet(SP<CTablet> tablet) {
     if (!tablet)
         return;
 
-    static auto PMOUSEDPMS = CConfigValue<Config::BOOL>("misc:mouse_move_enables_dpms");
-
     //
     auto listener = m_tabletListeners.emplace_back(makeShared<STabletListener>());
 
@@ -1285,10 +1273,7 @@ void CPointerManager::attachTablet(SP<CTablet> tablet) {
         if (!event.tablet->m_enabled)
             return;
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->proximity = tablet->m_tabletEvents.proximity.listen([](const CTablet::SProximityEvent& event) {
@@ -1306,10 +1291,7 @@ void CPointerManager::attachTablet(SP<CTablet> tablet) {
         if (!event.tablet->m_enabled)
             return;
 
-        PROTO::idle->onActivity();
-
-        if (!Core::compositor()->m_dpmsStateOn && *PMOUSEDPMS) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+        onActivityAndWakeDpms();
     });
 
     listener->button = tablet->m_tabletEvents.button.listen([](const CTablet::SButtonEvent& event) {

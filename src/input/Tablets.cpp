@@ -40,7 +40,7 @@ static void focusTool(SP<CTabletTool> tool, SP<CTablet> tablet, SP<CWLSurfaceRes
 }
 
 static void refocusTablet(SP<CTablet> tab, SP<CTabletTool> tool, bool motion = false) {
-    const auto LASTHLSURFACE = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
+    const auto LASTHLSURFACE = Desktop::View::CWLSurface::fromResource(Seat::mgr()->state().pointerFocus.lock());
 
     if (!LASTHLSURFACE || !tool->m_active) {
         if (tool->getSurface())
@@ -60,7 +60,7 @@ static void refocusTablet(SP<CTablet> tab, SP<CTabletTool> tool, bool motion = f
 
     const auto CURSORPOS = Input::mgr()->getMouseCoordsInternal();
 
-    focusTool(tool, tab, Seat::mgr()->m_state.pointerFocus.lock());
+    focusTool(tool, tab, Seat::mgr()->state().pointerFocus.lock());
 
     if (!motion)
         return;
@@ -285,13 +285,7 @@ void CInputManager::onTabletProximity(CTablet::SProximityEvent e) {
 
 void CInputManager::newTablet(SP<Aquamarine::ITablet> pDevice) {
     const auto PNEWTABLET = m_tablets.emplace_back(CTablet::create(pDevice));
-    m_hids.emplace_back(PNEWTABLET);
-
-    try {
-        PNEWTABLET->m_hlName = Input::mgr()->getNameForNewDevice(pDevice->getName());
-    } catch (std::exception& e) {
-        LOG(Log::ERR, "Tablet had no name???"); // logic error
-    }
+    registerHID(PNEWTABLET, pDevice->getName());
 
     Pointer::mgr()->attachTablet(PNEWTABLET);
 
@@ -311,13 +305,7 @@ SP<CTabletTool> CInputManager::ensureTabletToolPresent(SP<Aquamarine::ITabletToo
     }
 
     const auto PTOOL = m_tabletTools.emplace_back(CTabletTool::create(pTool));
-    m_hids.emplace_back(PTOOL);
-
-    try {
-        PTOOL->m_hlName = Input::mgr()->getNameForNewDevice(pTool->getName());
-    } catch (std::exception& e) {
-        LOG(Log::ERR, "Tablet had no name???"); // logic error
-    }
+    registerHID(PTOOL, pTool->getName());
 
     PTOOL->m_events.destroy.listenStatic([this, tool = PTOOL.get()] {
         auto TOOL = tool->m_self;
@@ -331,13 +319,7 @@ SP<CTabletTool> CInputManager::ensureTabletToolPresent(SP<Aquamarine::ITabletToo
 
 void CInputManager::newTabletPad(SP<Aquamarine::ITabletPad> pDevice) {
     const auto PNEWPAD = m_tabletPads.emplace_back(CTabletPad::create(pDevice));
-    m_hids.emplace_back(PNEWPAD);
-
-    try {
-        PNEWPAD->m_hlName = Input::mgr()->getNameForNewDevice(pDevice->getName());
-    } catch (std::exception& e) {
-        LOG(Log::ERR, "Pad had no name???"); // logic error
-    }
+    registerHID(PNEWPAD, pDevice->getName());
 
     PNEWPAD->m_events.destroy.listenStatic([this, pad = PNEWPAD.get()] {
         auto PAD = pad->m_self;

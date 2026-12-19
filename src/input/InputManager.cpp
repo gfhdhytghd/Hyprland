@@ -58,6 +58,7 @@
 #include "../render/Renderer.hpp"
 #include "trackpad/TrackpadGestures.hpp"
 #include "../pointer/cursor/CursorShapeOverrideController.hpp"
+#include "../desktop/view/window/Window.hpp"
 
 #include <aquamarine/input/Input.hpp>
 #include <hyprutils/string/VarList.hpp>
@@ -74,10 +75,10 @@ UP<CInputManager>& Input::mgr() {
 
 CInputManager::CInputManager() {
     m_listeners.setCursorShape = PROTO::cursorShape->m_events.setShape.listen([this](const CCursorShapeProtocol::SSetShapeEvent& event) {
-        if (!Seat::mgr()->m_state.pointerFocusResource)
+        if (!Seat::mgr()->state().pointerFocusResource)
             return;
 
-        if (wl_resource_get_client(event.pMgr->resource()) != Seat::mgr()->m_state.pointerFocusResource->client())
+        if (wl_resource_get_client(event.pMgr->resource()) != Seat::mgr()->state().pointerFocusResource->client())
             return;
 
         LOG(Log::DEBUG, "cursorImage request: shape {} -> {}", sc<uint32_t>(event.shape), event.shapeName);
@@ -123,7 +124,6 @@ CInputManager::CInputManager() {
 }
 
 CInputManager::~CInputManager() {
-    m_constraints.clear();
     m_keyboards.clear();
     m_pointers.clear();
     m_touches.clear();
@@ -204,11 +204,33 @@ void CInputManager::simulateMouseMovement() {
     mouseMoveUnified(Time::millis(Time::steadyNow()));
 }
 
+void CInputManager::resetEmptyFocusCursor() {
+    m_emptyFocusCursorSet = false;
+}
+
+void CInputManager::addExclusiveKeyboardLayer(const PHLLSREF& ls) {
+    m_exclusiveKeyboardLSes.emplace_back(ls);
+}
+
+void CInputManager::removeExclusiveKeyboardLayer(const PHLLSREF& ls) {
+    std::erase_if(m_exclusiveKeyboardLSes, [&ls](const auto& other) { return !other || other == ls; });
+}
+
+bool CInputManager::hasExclusiveKeyboardLayer() const {
+    return !m_exclusiveKeyboardLSes.empty();
+}
+
+void CInputManager::refocusForced(PHLWINDOW pWindow) {
+    m_forcedFocus = pWindow;
+    refocus();
+    m_forcedFocus.reset();
+}
+
 void CInputManager::sendMotionEventsToFocused() {
     if (!Desktop::focusState()->surface() || isConstrained())
         return;
 
-    const auto POINTERSURF = Seat::mgr()->m_state.pointerFocus.lock();
+    const auto POINTERSURF = Seat::mgr()->state().pointerFocus.lock();
     if (POINTERSURF) {
         const auto POINTERHLSURF = Desktop::View::CWLSurface::fromResource(POINTERSURF);
 
@@ -399,8 +421,8 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     // if we are holding a pointer button,
     // and we're not dnd-ing, don't refocus. Keep focus on last surface.
     if (!overridePos.has_value() && !PROTO::data->dndActive() && !m_currentlyHeldButtons.empty() && Desktop::focusState()->surface() &&
-        Desktop::focusState()->surface()->m_mapped && Seat::mgr()->m_state.pointerFocus && !m_hardInput) {
-        foundSurface = Seat::mgr()->m_state.pointerFocus.lock();
+        Desktop::focusState()->surface()->m_mapped && Seat::mgr()->state().pointerFocus && !m_hardInput) {
+        foundSurface = Seat::mgr()->state().pointerFocus.lock();
 
         // IME popups aren't desktop-like elements
         // TODO: make them.
@@ -574,7 +596,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             return; // setGrab will refocus
         } else {
             // we need to grab the last surface.
-            foundSurface       = Seat::mgr()->m_state.pointerFocus.lock();
+            foundSurface       = Seat::mgr()->state().pointerFocus.lock();
             pFoundWindow       = nullptr;
             pFoundLayerSurface = nullptr;
 
@@ -647,17 +669,10 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 
     if (pFoundWindow) {
         // change cursor icon if hovering over border
-        if (*PRESIZEONBORDER && *PRESIZECURSORICON) {
-            if (!Fullscreen::controller()->isFullscreen(pFoundWindow) && !pFoundWindow->hasPopupAt(mouseCoords))
-                setCursorIconOnBorder(pFoundWindow);
-            else if (m_borderIconDirection != BORDERICON_NONE) {
-                m_borderIconDirection = BORDERICON_NONE;
-                Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
-            }
-        } else if (m_borderIconDirection != BORDERICON_NONE) {
-            m_borderIconDirection = BORDERICON_NONE;
-            Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
-        }
+        if (*PRESIZEONBORDER && *PRESIZECURSORICON && !Fullscreen::controller()->isFullscreen(pFoundWindow) && !pFoundWindow->hasPopupAt(mouseCoords))
+            setCursorIconOnBorder(pFoundWindow);
+        else
+            clearBorderIcon();
 
         if (FOLLOWMOUSE != 1 && !refocus) {
             if (pFoundWindow != Desktop::focusState()->window() && Desktop::focusState()->window() &&
@@ -675,7 +690,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             if (FOLLOWMOUSE != 0 || pFoundWindow == Desktop::focusState()->window())
                 Seat::mgr()->setPointerFocus(foundSurface, surfaceLocal);
 
-            if (Seat::mgr()->m_state.pointerFocus == foundSurface && !m_pointerConstraints.apply(time, mouseCoords))
+            if (Seat::mgr()->state().pointerFocus == foundSurface && !m_pointerConstraints.apply(time, mouseCoords))
                 Seat::mgr()->sendPointerMotion(time, surfaceLocal);
 
             m_lastFocusOnLS = false;
@@ -703,15 +718,13 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
             }
         }
 
-        if (Seat::mgr()->m_state.keyboardFocus == nullptr)
+        if (Seat::mgr()->state().keyboardFocus == nullptr)
             Desktop::focusState()->rawWindowFocus(pFoundWindow, FOCUS_REASON, foundSurface);
 
         m_lastFocusOnLS = false;
     } else {
-        if (*PRESIZEONBORDER && *PRESIZECURSORICON && m_borderIconDirection != BORDERICON_NONE) {
-            m_borderIconDirection = BORDERICON_NONE;
-            Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
-        }
+        if (*PRESIZEONBORDER && *PRESIZECURSORICON)
+            clearBorderIcon();
 
         if (pFoundLayerSurface && (pFoundLayerSurface->m_layerSurface->m_current.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) && FOLLOWMOUSE != 3 &&
             (allowKeyboardRefocus || pFoundLayerSurface->m_layerSurface->m_current.keyboardInteractivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE)) {
@@ -811,7 +824,7 @@ void CInputManager::processMouseRequest(const Seat::CSeatManager::SSetCursorEven
 }
 
 void CInputManager::restoreCursorIcon() {
-    const auto SURFACE   = Seat::mgr()->m_state.pointerFocus.lock();
+    const auto SURFACE   = Seat::mgr()->state().pointerFocus.lock();
     const auto HLSURFACE = Desktop::View::CWLSurface::fromResource(SURFACE);
     const auto WINDOW    = HLSURFACE ? Desktop::View::CWindow::fromView(HLSURFACE->view()) : nullptr;
 
@@ -939,10 +952,10 @@ void CInputManager::processMouseDownNormal(const IPointer::SButtonEvent& e, SP<I
                 Desktop::focusState()->rawWindowFocus(nullptr, Desktop::FOCUS_REASON_CLICK);
 
             // if clicked on a floating window make it top
-            if (!Seat::mgr()->m_state.pointerFocus)
+            if (!Seat::mgr()->state().pointerFocus)
                 break;
 
-            auto HLSurf = Desktop::View::CWLSurface::fromResource(Seat::mgr()->m_state.pointerFocus.lock());
+            auto HLSurf = Desktop::View::CWLSurface::fromResource(Seat::mgr()->state().pointerFocus.lock());
 
             // pointerFocus can target a surface without a Desktop::View (e.g. IME popups), so view() may be null.
             const auto PVIEW = HLSurf ? HLSurf->view() : nullptr;
@@ -1070,8 +1083,8 @@ void CInputManager::onMouseWheel(IPointer::SAxisEvent e, SP<IPointer> pointer) {
                 }
             }
 
-            if (Seat::mgr()->m_state.pointerFocus) {
-                const auto PCURRWINDOW = Desktop::viewState()->query().type(Desktop::View::VIEW_TYPE_WINDOW).surface(Seat::mgr()->m_state.pointerFocus.lock()).runWindow();
+            if (Seat::mgr()->state().pointerFocus) {
+                const auto PCURRWINDOW = Desktop::viewState()->query().type(Desktop::View::VIEW_TYPE_WINDOW).surface(Seat::mgr()->state().pointerFocus.lock()).runWindow();
 
                 if (*PFOLLOWMOUSE == 1 && PCURRWINDOW && PWINDOW != PCURRWINDOW)
                     simulateMouseMovement();
@@ -1182,13 +1195,7 @@ void CInputManager::newVirtualKeyboard(SP<CVirtualKeyboardV1Resource> keyboard) 
 void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
     static auto PDPMS = CConfigValue<Config::BOOL>("misc:key_press_enables_dpms");
 
-    m_hids.emplace_back(keeb);
-
-    try {
-        keeb->m_hlName = getNameForNewDevice(keeb->m_deviceName);
-    } catch (std::exception& e) {
-        LOG(Log::ERR, "Keyboard had no name???"); // logic error
-    }
+    registerHID(keeb, keeb->m_deviceName);
 
     keeb->m_events.destroy.listenStatic([this, keeb = keeb.get()] {
         auto PKEEB = keeb->m_self.lock();
@@ -1367,13 +1374,7 @@ void CInputManager::newMouse(SP<Aquamarine::IPointer> mouse) {
 }
 
 void CInputManager::setupMouse(SP<IPointer> mauz) {
-    m_hids.emplace_back(mauz);
-
-    try {
-        mauz->m_hlName = getNameForNewDevice(mauz->m_deviceName);
-    } catch (std::exception& e) {
-        LOG(Log::ERR, "Mouse had no name???"); // logic error
-    }
+    registerHID(mauz, mauz->m_deviceName);
 
     if (mauz->aq() && mauz->aq()->getLibinputHandle()) {
         const auto LIBINPUTDEV = mauz->aq()->getLibinputHandle();
@@ -2049,13 +2050,7 @@ void CInputManager::disableAllKeyboards(bool virt) {
 
 void CInputManager::newTouchDevice(SP<Aquamarine::ITouch> pDevice) {
     const auto PNEWDEV = m_touches.emplace_back(CTouchDevice::create(pDevice));
-    m_hids.emplace_back(PNEWDEV);
-
-    try {
-        PNEWDEV->m_hlName = getNameForNewDevice(PNEWDEV->m_deviceName);
-    } catch (std::exception& e) {
-        LOG(Log::ERR, "Touch Device had no name???"); // logic error
-    }
+    registerHID(PNEWDEV, PNEWDEV->m_deviceName);
 
     setTouchDeviceConfigs(PNEWDEV);
     Pointer::mgr()->attachTouch(PNEWDEV);
@@ -2224,6 +2219,16 @@ void CInputManager::destroySwitch(SSwitchDevice* pDevice) {
     m_switches.remove(*pDevice);
 }
 
+void CInputManager::registerHID(SP<IHID> hid, const std::string& name) {
+    m_hids.emplace_back(hid);
+
+    try {
+        hid->m_hlName = getNameForNewDevice(name);
+    } catch (std::exception& e) {
+        LOG(Log::ERR, "Device {} had no name??? {}", name, e.what()); // logic error
+    }
+}
+
 std::string CInputManager::getNameForNewDevice(std::string internalName) {
 
     auto proposedNewName = deviceNameToInternalString(internalName);
@@ -2310,6 +2315,14 @@ void CInputManager::setCursorIconOnBorder(PHLWINDOW w) {
         case BORDERICON_UP_RIGHT: Pointer::Cursor::overrideController()->setOverride("top_right_corner", Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE); break;
         case BORDERICON_DOWN_RIGHT: Pointer::Cursor::overrideController()->setOverride("bottom_right_corner", Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE); break;
     }
+}
+
+void CInputManager::clearBorderIcon() {
+    if (m_borderIconDirection == BORDERICON_NONE)
+        return;
+
+    m_borderIconDirection = BORDERICON_NONE;
+    Pointer::Cursor::overrideController()->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_WINDOW_EDGE);
 }
 
 void CInputManager::recheckMouseWarpOnMouseInput() {

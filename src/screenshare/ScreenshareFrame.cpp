@@ -5,7 +5,6 @@
 #include "../sessionLock/SessionLockManager.hpp"
 #include "../permissions/DynamicPermissionManager.hpp"
 #include "../protocols/ColorManagement.hpp"
-#include "../Compositor.hpp"
 #include "../render/Renderer.hpp"
 #include "../render/SceneResources.hpp"
 #include "../render/scene/SceneSelection.hpp"
@@ -20,6 +19,8 @@
 #include "../render/pass/RectPassElement.hpp"
 #include "helpers/cm/ColorManagement.hpp"
 #include "../fullscreen/FullscreenController.hpp"
+#include "../desktop/state/WindowState.hpp"
+#include "../desktop/state/LayerState.hpp"
 #include <hyprutils/math/Region.hpp>
 #include <hyprgraphics/egl/Egl.hpp>
 #include <hyprland-workspace-image-capture-source-v1.hpp>
@@ -377,7 +378,7 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
     if (!m_overlayCursor)
         return;
 
-    auto pointerSurfaceResource = Seat::mgr()->m_state.pointerFocus.lock();
+    auto pointerSurfaceResource = Seat::mgr()->state().pointerFocus.lock();
 
     if (!pointerSurfaceResource)
         return;
@@ -440,8 +441,9 @@ void CScreenshareFrame::render(Render::CRenderContext& ctx) {
     bool windowShareDenied = m_session->m_type == SHARE_WINDOW && m_session->m_window->m_ruleApplicator && m_session->m_window->m_ruleApplicator->noScreenShare().valueOrDefault();
     Render::renderer()->startRenderPass(ctx);
     if (PERM == PERMISSION_RULE_ALLOW_MODE_DENY || windowShareDenied) {
-        CBox texbox = CBox{m_bufferSize / 2.F, Render::renderer()->m_screencopyDeniedTexture->m_size}.translate(-Render::renderer()->m_screencopyDeniedTexture->m_size / 2.F);
-        Render::renderer()->draw(ctx, CTexPassElement::SRenderData{.tex = Render::renderer()->m_screencopyDeniedTexture, .box = texbox}, texbox);
+        const auto DENIEDTEX = Render::renderer()->screencopyDeniedTexture();
+        CBox       texbox    = CBox{m_bufferSize / 2.F, DENIEDTEX->m_size}.translate(-DENIEDTEX->m_size / 2.F);
+        Render::renderer()->draw(ctx, CTexPassElement::SRenderData{.tex = DENIEDTEX, .box = texbox}, texbox);
         return;
     }
 

@@ -1,11 +1,11 @@
 #include "FullscreenGesture.hpp"
 #include "../../../render/decorations/DecorationPositioner.hpp"
 
-#include "../../../Compositor.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../render/Renderer.hpp"
 #include "../../../animation/WorkspaceAnimationController.hpp"
 #include "../../../fullscreen/FullscreenController.hpp"
+#include "../../../desktop/view/window/Window.hpp"
 
 constexpr const float MAX_DISTANCE = 250.F;
 

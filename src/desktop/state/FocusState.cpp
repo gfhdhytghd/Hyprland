@@ -4,7 +4,6 @@
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowPresentation.hpp"
 #include "../view/WLSurface.hpp"
-#include "../../Compositor.hpp"
 #include "../../render/Renderer.hpp"
 #include "../../ipc/s2/S2.hpp"
 #include "../../input/InputManager.hpp"
@@ -18,10 +17,8 @@
 
 using namespace Desktop;
 
-#define COMMA ,
-
-SP<CFocusState> Desktop::focusState() {
-    static SP<CFocusState> state = makeShared<CFocusState>();
+UP<CFocusState>& Desktop::focusState() {
+    static UP<CFocusState> state = makeUnique<CFocusState>();
     return state;
 }
 
@@ -126,7 +123,7 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
             return;
         }
 
-        if (!Input::mgr()->m_exclusiveKeyboardLSes.empty()) {
+        if (Input::mgr()->hasExclusiveKeyboardLayer()) {
             LOG(Log::DEBUG, "Refusing a keyboard focus to a window because of an exclusive ls");
             return;
         }
@@ -177,7 +174,7 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
         return;
     }
 
-    if (m_focusWindow.lock() == pWindow && Seat::mgr()->m_state.keyboardFocus == surface && Seat::mgr()->m_state.keyboardFocus)
+    if (m_focusWindow.lock() == pWindow && Seat::mgr()->state().keyboardFocus == surface && Seat::mgr()->state().keyboardFocus)
         return;
 
     const auto PMONITOR = pWindow->m_monitor.lock();
@@ -255,7 +252,7 @@ void CFocusState::rawWindowFocus(PHLWINDOW pWindow, eFocusReason reason, SP<CWLS
 }
 
 void CFocusState::rawSurfaceFocus(SP<CWLSurfaceResource> pSurface, PHLWINDOW pWindowOwner) {
-    if (Seat::mgr()->m_state.keyboardFocus == pSurface || (pWindowOwner && Seat::mgr()->m_state.keyboardFocus == pWindowOwner->wlSurface()->resource()))
+    if (Seat::mgr()->state().keyboardFocus == pSurface || (pWindowOwner && Seat::mgr()->state().keyboardFocus == pWindowOwner->wlSurface()->resource()))
         return; // Don't focus when already focused on this.
 
     if (SessionLock::mgr()->isSessionLocked() && pSurface && !SessionLock::mgr()->isSurfaceSessionLock(pSurface))

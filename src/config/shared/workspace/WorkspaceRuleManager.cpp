@@ -1,8 +1,8 @@
 #include "WorkspaceRuleManager.hpp"
 
-#include "../../../Compositor.hpp"
 #include "../../../output/Monitor.hpp"
 #include "../../../state/MonitorState.hpp"
+#include "../../../desktop/view/window/Window.hpp"
 
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/string/Numeric.hpp>

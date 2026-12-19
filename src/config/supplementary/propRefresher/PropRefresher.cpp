@@ -5,7 +5,6 @@
 #include "../../../input/InputManager.hpp"
 #include "../../../render/Renderer.hpp"
 #include "../../../render/decorations/CHyprGroupBarDecoration.hpp"
-#include "../../../Compositor.hpp"
 #include "../../../layout/supplementary/WorkspaceAlgoMatcher.hpp"
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../layout/space/Space.hpp"
@@ -18,6 +17,8 @@
 #include "../../shared/monitor/MonitorRuleManager.hpp"
 #include "../../shared/inotify/ConfigWatcher.hpp"
 #include "../../../event/EventBus.hpp"
+#include "../../../desktop/view/window/Window.hpp"
+#include "../../../desktop/state/WindowState.hpp"
 #include <algorithm>
 
 using namespace Config;
@@ -68,7 +69,7 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
     }
 
     if (m_propsTripped & REFRESH_SCREEN_SHADER) {
-        Render::renderer()->m_reloadScreenShader = true;
+        Render::renderer()->requestScreenShaderReload();
         for (auto const& m : State::monitorState()->monitors()) {
             if (!m)
                 continue;
@@ -87,8 +88,8 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
             m->resources()->refreshBlurFB();
 
             if (*PBLURENABLED) {
-                m->m_blurFBDirty     = true;
-                m->m_forceFullFrames = std::max(m->m_forceFullFrames, 2);
+                m->m_blurFBDirty = true;
+                m->requestFullFrames(2);
                 m->scheduleFrame();
             }
         }
@@ -115,7 +116,7 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
             if (!m)
                 continue;
 
-            m->m_forceFullFrames = std::max(m->m_forceFullFrames, 2);
+            m->requestFullFrames(2);
             Render::renderer()->damageMonitor(m);
             m->scheduleFrame();
         }

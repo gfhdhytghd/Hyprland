@@ -284,7 +284,11 @@ class CSessionTestRenderer : public Render::IHyprRenderer {
     WP<Render::ITexture>                     m_lastExportTexture;
     std::vector<WP<Render::CSceneResources>> m_resources;
 
-    eType                                    type() override {
+    void                                     setScreencopyDeniedTexture(SP<Render::ITexture> texture) {
+        m_screencopyDeniedTexture = texture;
+    }
+
+    eType type() override {
         return RT_GL;
     }
     Render::SRenderResult endRender(const std::function<void()>& callback) override {
@@ -909,8 +913,8 @@ TEST_F(CWorkspaceCaptureFrameTest, PendingPermissionSnapshotUsesNegotiatedTenBit
 TEST_F(CWorkspaceCaptureFrameTest, PendingSnapshotExpiresOnDenialCancellationOrStop) {
     renderer().m_elements->m_simpleExport                              = true;
     *CConfigValue<Config::BOOL>("ecosystem:enforce_permissions").ptr() = true;
-    renderer().m_screencopyDeniedTexture                               = makeShared<CSessionTestTexture>(Vector2D{8, 8});
-    const auto resources                                               = m_monitor->resources();
+    renderer().setScreencopyDeniedTexture(makeShared<CSessionTestTexture>(Vector2D{8, 8}));
+    const auto resources = m_monitor->resources();
     ASSERT_TRUE(resources->mirrorFB());
     resources->markMirrorFBUpdated();
     const auto setPermission = [](auto mode) {
@@ -946,7 +950,7 @@ TEST_F(CWorkspaceCaptureFrameTest, PendingSnapshotExpiresOnDenialCancellationOrS
             setPermission(PERMISSION_RULE_ALLOW_MODE_DENY);
             Screenshare::mgr()->onOutputCommit(m_monitor);
             ASSERT_TRUE(frame->done());
-            EXPECT_EQ(renderer().m_elements->m_textures.back().texture, renderer().m_screencopyDeniedTexture);
+            EXPECT_EQ(renderer().m_elements->m_textures.back().texture, renderer().screencopyDeniedTexture());
         }
         EXPECT_TRUE(frozen.expired());
         resources->releaseMirrorFB();

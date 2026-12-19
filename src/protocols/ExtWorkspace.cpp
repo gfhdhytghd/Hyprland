@@ -1,5 +1,4 @@
 #include "ExtWorkspace.hpp"
-#include "../Compositor.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../event/EventBus.hpp"
 #include <algorithm>
@@ -8,6 +7,7 @@
 #include "../state/MonitorState.hpp"
 #include "../state/workspace/PlacementController.hpp"
 #include "../state/workspace/State.hpp"
+#include "../desktop/view/window/Window.hpp"
 
 CExtWorkspaceGroupResource::CExtWorkspaceGroupResource(WP<CExtWorkspaceManagerResource> manager, UP<CExtWorkspaceGroupHandleV1> resource, PHLMONITORREF monitor) :
     m_monitor(std::move(monitor)), m_manager(std::move(manager)), m_resource(std::move(resource)) {

@@ -34,7 +34,7 @@
 #include "../helpers/time/Time.hpp"
 #include "../helpers/cm/ColorRepresentation.hpp"
 #include "../../protocols/cursor-shape-v1.hpp"
-#include "desktop/view/Popup.hpp"
+#include "../desktop/view/Popup.hpp"
 #include "Framebuffer.hpp"
 #include "Texture.hpp"
 
@@ -68,6 +68,7 @@ namespace SessionLock {
     struct SSessionLockSurface;
 }
 struct SBackdropScope;
+class CSessionTestRenderer;
 namespace Screenshare {
     class CScreenshareFrame;
 };
@@ -128,7 +129,6 @@ namespace Render {
         bool                            shouldRenderCursor();
         void                            setCursorHidden(bool hide);
 
-        std::tuple<float, float, float> getRenderTimes(PHLMONITOR pMonitor); // avg max min
         void                            ensureLockTexturesRendered(bool load);
         void                            renderLockscreen(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, const CBox& geometry);
         void                            setCursorSurface(SP<Desktop::View::CWLSurface> surf, int hotspotX, int hotspotY, bool force = false);
@@ -157,7 +157,6 @@ namespace Render {
         CRenderContext&                     context();
 
         NColorManagement::PImageDescription workBufferImageDescription(CRenderContext& ctx);
-        PHLMONITORREF                       m_mostHzMonitor;
 
         void                                setSurfaceScanoutMode(SP<CWLSurfaceResource> surface, PHLMONITOR monitor); // nullptr monitor resets
 
@@ -168,7 +167,7 @@ namespace Render {
         wl_event_source*                    m_crashingLoop       = nullptr;
         wl_event_source*                    m_cursorTicker       = nullptr;
 
-        struct {
+        struct SCursorData {
             int                                          hotspotX      = 0;
             int                                          hotspotY      = 0;
             wpCursorShapeDeviceV1Shape                   shape         = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
@@ -176,7 +175,10 @@ namespace Render {
             CTimer                                       switchedTimer;
             std::optional<SP<Desktop::View::CWLSurface>> surf;
             std::string                                  name;
-        } m_lastCursorData;
+        };
+
+        const SCursorData&     lastCursorData() const;
+        void                   forgetCursorSurface(const Desktop::View::CWLSurface* surf);
 
         static void            addPassElement(CRenderContext& ctx, UP<IPassElement>&& element);
         static CRenderPass&    currentPass(CRenderContext& ctx);
@@ -190,9 +192,10 @@ namespace Render {
                                                           uint32_t                fmt); // TODO? move to protected and fix CPointerManager::renderHWCursorBuffer
         bool                      commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::optional<Monitor::CDamageRing::CTransaction> damage = std::nullopt,
                                                                  const CRegion& renderedDamage = {}); // TODO? move to protected and fix CMonitorFrameScheduler::onPresented
-        SP<ITexture>              m_screencopyDeniedTexture;                                          // TODO? make readonly
-        uint                      m_failedAssetsNo     = 0;                                           // TODO? make readonly
-        bool                      m_reloadScreenShader = true;                                        // at launch it can be set
+        SP<ITexture>              screencopyDeniedTexture() const;
+        uint                      failedAssetsCount() const;
+        void                      requestScreenShaderReload();
+        bool                      consumeScreenShaderReload(); // returns whether a reload was requested and clears the request
         CTimer                    m_globalTimer;
 
         void                      draw(CRenderContext& ctx, WP<IPassElement> element, const CRegion& damage = {});
@@ -268,7 +271,6 @@ namespace Render {
                                   bool sdrMonitorCopy = false);
         // Source TF after the render:cm_sdr_eotf policy, see Render::resolveSourceTF.
         NColorManagement::eTransferFunction effectiveSourceTF(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription, bool shouldUseSurface);
-        void                                clearCMSettingsCache(CRenderContext& ctx);
         virtual bool                        reloadShaders(const std::string& path = "") = 0;
 
       protected:
@@ -362,9 +364,15 @@ namespace Render {
         friend class Pointer::CPointerManager;
         friend class Monitor::CMonitor;
         friend class CMonitorScene;
+        friend class ::CSessionTestRenderer;
 
       private:
-        bool m_renderingMonitor = false;
+        SCursorData  m_lastCursorData;
+        SP<ITexture> m_screencopyDeniedTexture;
+        uint         m_failedAssetsNo = 0;
+
+        bool         m_renderingMonitor   = false;
+        bool         m_reloadScreenShader = true; // at launch it can be set
 
         struct {
             CHyprSignalListener keyboardKey;

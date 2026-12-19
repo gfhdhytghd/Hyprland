@@ -1,11 +1,12 @@
 #include "InputManager.hpp"
-#include "../Compositor.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/types/AlphaModifiable.hpp"
 #include "../protocols/IdleInhibit.hpp"
 #include "../protocols/IdleNotify.hpp"
 #include "../protocols/core/Compositor.hpp"
 #include "../fullscreen/FullscreenController.hpp"
+#include "../desktop/view/window/Window.hpp"
+#include "../desktop/state/WindowState.hpp"
 
 using namespace Input;
 
