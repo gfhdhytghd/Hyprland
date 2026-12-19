@@ -127,6 +127,49 @@ TEST(ColorManagementShader, MirrorAndDisplayCanUseDifferentToneCurves) {
     EXPECT_NEAR(result[1], 60.426F, 0.1F);
 }
 
+TEST(ColorManagementShader, CaptureAndMirrorPreserveCompositedSDRBlack) {
+    CShaderCompiler compiler;
+    if (!compiler.initialize(3) || !compiler.canDraw())
+        GTEST_SKIP() << "Requires surfaceless GLES 3 with float render targets";
+
+    CShaderLoader loader(SHADER_INCLUDES, FRAG_SHADERS);
+    auto          defines  = surfaceDefines();
+    defines["USE_MIRROR"]  = "1";
+    defines["USE_TONEMAP"] = "1";
+    const auto fragment    = std::string{"#version 300 es\n#define ALLOW_INCLUDES\nprecision highp float;\n"} + loader.process("cm_helpers.glsl", defines) + R"(
+        out vec4 result;
+        void main() {
+            vec2 range = vec2(mirrorSdrBlack, SDR_MAX_LUMINANCE - mirrorSdrBlack);
+            vec4 mapped = tonemap(vec4(vec3(range.x), 1.0), BT709toXYZ, BT709toXYZ, XYZtoBT709,
+                                  srcMinLuminance, mirrorMaxLuminance, SDR_MAX_LUMINANCE, range.x, 1);
+            vec3 capture = mapToGamut(mapped.rgb, range, BT709_LUMINANCE);
+            float encoded = fromLinearNit(vec4(capture, 1.0), CM_TRANSFER_FUNCTION_SRGB, range).g;
+            float mirror = toMirror(vec3(SDR_MIN_LUMINANCE), mirrorMaxLuminance, 1.0).g;
+            float aboveBlack = toMirror(vec3(1.0), mirrorMaxLuminance, 1.0).g;
+            result = vec4(encoded, mirror, aboveBlack, 1.0);
+        }
+    )";
+
+    // A 1000 nit scene forces the EETF even when the target is SDR.
+    for (const float reference : {SDR_REF_LUMINANCE, HDR_REF_LUMINANCE, 400.F}) {
+        SCOPED_TRACE(reference);
+        const float scale    = SDR_REF_LUMINANCE / reference;
+        const float black    = captureBlack(SDR_MIN_LUMINANCE, reference);
+        const auto  uniforms = [scale, black](GLuint program) {
+            const std::array<GLfloat, 9> matrix = {scale, 0, 0, 0, scale, 0, 0, 0, scale};
+            glUniformMatrix3fv(glGetUniformLocation(program, "mirrorConvertMatrix"), 1, GL_FALSE, matrix.data());
+            glUniform1f(glGetUniformLocation(program, "mirrorMaxLuminance"), 1000.F * scale);
+            glUniform1f(glGetUniformLocation(program, "mirrorSdrBlack"), black);
+            glUniform1f(glGetUniformLocation(program, "srcMinLuminance"), black);
+        };
+        RGBA result{};
+        ASSERT_TRUE(compiler.draw({.fragment = fragment, .uniforms = uniforms}, result));
+        EXPECT_NEAR(result[0], 0.F, 0.5F / 255);
+        EXPECT_NEAR(result[1], 0.F, 0.5F / 255);
+        EXPECT_GT(result[2], 0.5F / 255);
+    }
+}
+
 TEST(ColorManagementShader, NarrowBT1886TransferRetainsSignal) {
     CShaderCompiler compiler;
     if (!compiler.initialize(3))

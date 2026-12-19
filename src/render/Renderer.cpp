@@ -2210,8 +2210,11 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
     // Apply the capture range to this draw only. Nested output draws share the cache.
     if (ctx.m_captureTonemap && ctx.m_data.pMonitor && isHDR(imageDescription->value()) && targetImageDescription == getDefaultImageDescription()) {
         const auto& output = ctx.m_data.pMonitor->m_imageDescription->value();
-        if (isHDR(output))
-            settings.dstTFRange.min = captureBlack(sdrMinLuminance, output.luminances.reference);
+        if (isHDR(output)) {
+            // The scene already contains SDR black. Anchor both ends of the EETF there to avoid lifting it again.
+            settings.dstTFRange.min  = captureBlack(sdrMinLuminance, output.luminances.reference);
+            settings.srcMinLuminance = sc<float>(settings.dstTFRange.min);
+        }
     }
     return settings;
 }

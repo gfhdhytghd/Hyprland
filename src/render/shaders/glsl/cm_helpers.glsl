@@ -360,7 +360,8 @@ vec3 mapToGamut(vec3 color, vec2 range, vec3 luminanceCoefficients) {
 // Highlights above SDR white are mapped by the BT.2390 EETF, then out-of-gamut colors are clipped preserving hue.
 vec4 toMirror(vec3 nits, float peak, float alpha) {
     vec2 range = vec2(mirrorSdrBlack, SDR_MAX_LUMINANCE - mirrorSdrBlack);
-    vec4 color = tonemap(vec4(mirrorConvertMatrix * nits, 1.0), BT709toXYZ, BT709toXYZ, XYZtoBT709, 0.0, peak, rangePeak(range), range.x, 1);
+    // The matrix scales target light into the mirror's SDR range. Do not lift its black a second time.
+    vec4 color = tonemap(vec4(mirrorConvertMatrix * nits, 1.0), BT709toXYZ, BT709toXYZ, XYZtoBT709, range.x, peak, rangePeak(range), range.x, 1);
     color.rgb  = mapToGamut(color.rgb, range, BT709_LUMINANCE);
     return fromLinearNit(vec4(color.rgb * alpha, alpha), CM_TRANSFER_FUNCTION_SRGB, range);
 }

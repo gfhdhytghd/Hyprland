@@ -651,6 +651,48 @@ class CLifecycleOutput : public Aquamarine::IOutput {
     }
 };
 
+TEST_F(CMonitorCopyColorTest, CapturedFP16BlackIsNotLiftedTwice) {
+    using namespace NColorManagement;
+    auto                                previousWatcher    = std::move(Config::watcher());
+    auto                                previousConfig     = std::move(Config::mgr());
+    auto                                previousAnimations = std::move(Animation::mgr());
+    auto                                previousTree       = std::move(Config::animationTree());
+    const Hyprutils::Utils::CScopeGuard restoreGlobals{[&] {
+        Animation::mgr()        = std::move(previousAnimations);
+        Config::animationTree() = std::move(previousTree);
+        Config::mgr()           = std::move(previousConfig);
+        Config::watcher()       = std::move(previousWatcher);
+        if (Config::mgr())
+            CConfigValueBase::flushCaches();
+    }};
+    Config::watcher() = makeUnique<Config::CConfigWatcher>();
+    Config::mgr()     = makeUnique<Config::Lua::CConfigManager>();
+    CConfigValueBase::flushCaches();
+    Animation::mgr()        = makeUnique<Animation::CHyprAnimationManager>();
+    Config::animationTree() = makeUnique<Config::CAnimationTreeController>();
+
+    auto monitor                = makeShared<Monitor::CMonitor>(makeShared<CLifecycleOutput>());
+    monitor->m_imageDescription = DEFAULT_HDR_IMAGE_DESCRIPTION;
+    const auto scene            = LINEAR_IMAGE_DESCRIPTION->with({.min = 0, .max = 1000, .reference = 203});
+    const auto target           = getDefaultImageDescription();
+    auto&      ctx              = renderer().context();
+    ctx.m_data.pMonitor         = monitor;
+    ctx.m_captureTonemap        = true;
+    const auto capture          = renderer().getCMSettings(ctx, scene, target, nullptr, true, 0.2F, false, true);
+    ASSERT_TRUE(capture.needsTonemap);
+    EXPECT_FLOAT_EQ(capture.dstTFRange.min, 0.2F * 80 / 203);
+    EXPECT_FLOAT_EQ(capture.srcMinLuminance, capture.dstTFRange.min);
+    // The internal FP16 buffer stores linear light relative to 80 cd/m².
+    constexpr double BLACK   = 0.2 / SDR_MAX_LUMINANCE;
+    const auto       encoded = convertColor(RGBAColor{{.r = BLACK, .g = BLACK, .b = BLACK, .a = 1}}, scene, target, capture);
+    EXPECT_NEAR(encoded.c.g, 0., 0.5 / 255);
+
+    ctx.m_captureTonemap = false;
+    const auto normal    = renderer().getCMSettings(ctx, scene, target, nullptr, true, 0.2F, false);
+    EXPECT_FLOAT_EQ(normal.srcMinLuminance, 0.F);
+    EXPECT_FLOAT_EQ(normal.dstTFRange.min, SDR_MIN_LUMINANCE);
+}
+
 // Use the real three-buffer rotation to observe missing/double rollback without
 // a DRM allocator or a production seam for intercepting CSwapchain::rollback.
 class CLifecycleAllocator : public Aquamarine::IAllocator {
