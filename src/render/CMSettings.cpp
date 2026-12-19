@@ -40,6 +40,25 @@ eTransferFunction Render::surfaceSourceTF(const SSurfaceState& current, eTransfe
     return resolveSourceTF(source, true, !!current.imageDescription, policy);
 }
 
+STFRange Render::sourceLuminanceRange(const SImageDescription& source, const SImageDescription& target, double referenceScale) {
+    STFRange   range{.min = source.encodingMinLuminance() * referenceScale, .max = source.encodingMaxLuminance() * referenceScale};
+    const auto isSDR = [](eTransferFunction tf) { return tf == CM_TRANSFER_FUNCTION_SRGB || tf == CM_TRANSFER_FUNCTION_GAMMA22; };
+    // For full-scale SDR white the upper endpoint already maps to the target reference.
+    // Keep the source range for BT.1886 (it defines the curve), HDR and sources with extra headroom.
+    if (isSDR(source.transferFunction) && isSDR(target.transferFunction) && !target.icc.present && source.luminances.max == source.luminances.reference &&
+        target.luminances.min >= 0 && target.luminances.min < range.max)
+        range.min = target.luminances.min;
+    return range;
+}
+
+double Render::captureBlack(double black, double reference) {
+    // The fork places SDR white at the output reference, including reference_luminance overrides.
+    if (!(black >= 0 && black < reference))
+        return SDR_MIN_LUMINANCE;
+    const auto scaled = black * SDR_REF_LUMINANCE / reference;
+    return sc<float>(scaled) < SDR_MAX_LUMINANCE ? scaled : SDR_MIN_LUMINANCE;
+}
+
 SCMSettings CCMSettingsCache::get(PImageDescription imageDescription, PImageDescription targetImageDescription, const SCMSettingsInputs& inputs) {
     const auto srcId = imageDescription->id();
     const auto dstId = targetImageDescription->id();
@@ -64,10 +83,11 @@ SCMSettings CCMSettingsCache::get(PImageDescription imageDescription, PImageDesc
 
     const bool   needsTonemap = peakNeedsToneMapping(maxLuminance, dstMaxLuminance);
 
-    auto         result = SCMSettings{
+    const auto   sourceRange = sourceLuminanceRange(source, target, referenceScale);
+    auto         result      = SCMSettings{
         .sourceTF          = inputs.sourceTF,
         .targetTF          = targetImageDescription->value().transferFunction,
-        .srcTFRange        = {.min = source.encodingMinLuminance() * referenceScale, .max = source.encodingMaxLuminance() * referenceScale},
+        .srcTFRange        = sourceRange,
         .dstTFRange        = {.min = target.encodingMinLuminance(), .max = target.encodingMaxLuminance()},
         .srcReferenceScale = referenceScale,
         .dstRefLuminance   = targetImageDescription->value().luminances.reference,
@@ -78,7 +98,7 @@ SCMSettings CCMSettingsCache::get(PImageDescription imageDescription, PImageDesc
         .maxLuminance            = needsTonemap && inputs.tonemapMode == 2 ? dstMaxLuminance : maxLuminance,
         .dstMaxLuminance         = dstMaxLuminance,
         .srcMaxLuminance         = referenceScale * sourcePeak,
-        .srcMinLuminance         = referenceScale * (source.masteringLuminances.max > 0 ? source.masteringLuminances.min : source.encodingMinLuminance()),
+        .srcMinLuminance         = source.masteringLuminances.max > 0 ? referenceScale * source.masteringLuminances.min : sourceRange.min,
         .dstPrimaries2XYZ        = toXYZ.mat(),
         .needsSDRmod             = needsMod,
         .sdrSaturation           = inputs.needsSDRmod && inputs.sdrSaturation > 0 ? inputs.sdrSaturation : 1.0f,

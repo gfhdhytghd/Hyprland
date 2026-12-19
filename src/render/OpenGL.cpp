@@ -1437,6 +1437,8 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
             sc<GLfloat>(mirror[0][2] * mirrorScale), sc<GLfloat>(mirror[1][2] * mirrorScale), sc<GLfloat>(mirror[2][2] * mirrorScale), //
         };
         shader->setUniformMatrix3fv(SHADER_MIRROR_CONVERT_MATRIX, 1, false, glMirrorMatrix);
+        const auto mirrorBlack = isHDR(targetImageDescription->value()) ? captureBlack(sdrMinLuminance, settings.dstRefLuminance) : SDR_MIN_LUMINANCE;
+        shader->setUniformFloat(SHADER_MIRROR_SDR_BLACK, mirrorBlack);
         shader->setUniformFloat(SHADER_MIRROR_MAX_LUMINANCE, settings.srcMaxLuminance * mirrorScale);
         shader->setUniformFloat(SHADER_MIRROR_TARGET_MAX_LUMINANCE, settings.dstMaxLuminance * mirrorScale);
     } else {
@@ -1614,11 +1616,19 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
     // A tint on PQ or HLG scales display light, which needs the target transfer function in the shader.
     const auto targetTF    = TARGET_IMAGE_DESCRIPTION->value().transferFunction;
     const bool tintNeedsCM = tinted && (targetTF == CM_TRANSFER_FUNCTION_ST2084_PQ || targetTF == CM_TRANSFER_FUNCTION_HLG);
-    const bool skipCM      = !*PENABLECM || !m_cmSupported                                                           /* CM unsupported or disabled */
+    bool       skipCM      = !*PENABLECM || !m_cmSupported                                                           /* CM unsupported or disabled */
         || shaderCMBypassed(ctx.m_data.pMonitor->doesNoShaderCM(), ctx.m_mode == RENDER_MODE_NORMAL, EXPLICIT_SCENE) /* monitor-only optimization */
         || (!SOURCE_IMAGE_DESCRIPTION->needsCM(TARGET_IMAGE_DESCRIPTION) && !mirrorNeedsCM && !sourceTFOverridden &&
             !tintNeedsCM) /* Source and target have matching image descriptions */
         ;
+
+    SCMSettings settings{};
+    if (!skipCM) {
+        settings = Render::renderer()->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
+                                                     ctx.m_data.pMonitor->m_sdrMinLuminance, source.useSurfacePolicy, data.sdrMonitorCopy);
+
+        skipCM = !mirrorNeedsCM && !tintNeedsCM && isNoOpConversion(SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, settings);
+    }
 
     if (ctx.m_data.pMonitor->needsACopyFB())
         LOG(Log::TRACE, "CM: render to FB skip={} {} -> {}", skipCM, SOURCE_IMAGE_DESCRIPTION->value(), TARGET_IMAGE_DESCRIPTION->value());
@@ -1630,19 +1640,13 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shaderFeatures |= SH_FEAT_ROUNDING;
 
     if (!skipCM) {
-        const auto settings = Render::renderer()->getCMSettings(ctx, SOURCE_IMAGE_DESCRIPTION, TARGET_IMAGE_DESCRIPTION, surface.valid() ? surface.lock() : nullptr, true,
-                                                                ctx.m_data.pMonitor->m_sdrMinLuminance, source.useSurfacePolicy, data.sdrMonitorCopy);
-
         shaderFeatures |= SH_FEAT_CM;
 
         if (TARGET_IMAGE_DESCRIPTION->value().icc.present)
             shaderFeatures |= SH_FEAT_ICC;
         else {
-            if (settings.needsTonemap) {
+            if (settings.needsTonemap)
                 shaderFeatures |= SH_FEAT_TONEMAP;
-                if (settings.tonemapMode == 3)
-                    shaderFeatures |= SH_FEAT_ALT_TONEMAP;
-            }
 
             if (!data.finalMonitorCM && settings.needsSDRmod)
                 shaderFeatures |= SH_FEAT_SDR_MOD;
@@ -2180,11 +2184,8 @@ static SShaderVariant getDecoVariant(CRenderContext& ctx) {
     if (IS_ICC)
         features |= SH_FEAT_ICC;
     else {
-        if (settings.needsTonemap) {
+        if (settings.needsTonemap)
             features |= SH_FEAT_TONEMAP;
-            if (settings.tonemapMode == 3)
-                features |= SH_FEAT_ALT_TONEMAP;
-        }
         if (settings.needsSDRmod)
             features |= SH_FEAT_SDR_MOD;
     }

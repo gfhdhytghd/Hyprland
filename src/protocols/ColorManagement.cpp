@@ -74,10 +74,9 @@ CColorManager::CColorManager(SP<CWpColorManagerV1> resource) : m_resource(resour
     m_resource->sendSupportedPrimariesNamed(WP_COLOR_MANAGER_V1_PRIMARIES_ADOBE_RGB);
     m_resource->sendSupportedPrimariesNamed(WP_COLOR_MANAGER_V1_PRIMARIES_CIE1931_XYZ);
 
-    if (m_resource->version() == 1) {
+    if (m_resource->version() == 1)
         m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB);
-        m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB);
-    } else
+    else
         m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4);
 
     m_resource->sendSupportedTfNamed(WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22);
@@ -621,8 +620,7 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
             return;
         }
 
-        if ((r->version() == 1 && tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4) ||
-            (r->version() >= 2 && (tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB || tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB))) {
+        if ((r->version() == 1 && tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4) || (r->version() >= 2 && tf == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB)) {
             r->error(WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF, "Transfer function was not advertised for this version");
             return;
         }
@@ -639,7 +637,6 @@ CColorManagementParametricCreator::CColorManagementParametricCreator(SP<CWpImage
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_LOG_100: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_LOG_316: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_XVYCC: break;
-            case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST428: break;
             case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4: break;
             default: r->error(WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF, "Unsupported transfer function"); return;

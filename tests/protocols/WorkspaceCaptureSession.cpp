@@ -2,6 +2,7 @@
 #include <animation/AnimationManager.hpp>
 #include <config/ConfigValue.hpp>
 #include <config/lua/ConfigManager.hpp>
+#include <config/lua/types/LuaConfigValue.hpp>
 #include <config/shared/animation/AnimationTree.hpp>
 #include <config/shared/inotify/ConfigWatcher.hpp>
 #include <desktop/state/FadingOutState.hpp>
@@ -41,6 +42,10 @@
 #include <hyprland-workspace-image-capture-source-v1.hpp>
 
 #include <gtest/gtest.h>
+
+extern "C" {
+#include <lauxlib.h>
+}
 
 #include <array>
 #include <memory>
@@ -286,7 +291,7 @@ class CSessionTestRenderer : public Render::IHyprRenderer {
         EXPECT_TRUE(context().active());
         if (m_elements->m_simpleExport) {
             const auto& TARGET = context().m_data.outFB;
-            EXPECT_EQ(TARGET->imageDescription(), NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+            EXPECT_EQ(TARGET->imageDescription(), NColorManagement::getDefaultImageDescription());
             m_exportFormats.push_back(TARGET->m_drmFormat);
             m_lastExportTexture = TARGET->getTexture();
             finishRender();
@@ -423,7 +428,7 @@ class CSessionTestRenderer : public Render::IHyprRenderer {
     }
     void expectCaptureTarget(Render::CRenderContext& ctx) {
         ASSERT_TRUE(ctx.m_data.outFB);
-        EXPECT_EQ(ctx.m_data.outFB->imageDescription(), NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        EXPECT_EQ(ctx.m_data.outFB->imageDescription(), NColorManagement::getDefaultImageDescription());
         EXPECT_EQ(ctx.m_data.outFB->m_drmFormat, DRM_FORMAT_ARGB8888);
     }
     void prepareTarget(Render::CRenderContext& ctx, PHLMONITOR monitor, CRegion& damage, SP<Render::IFramebuffer> fb, bool simple) {
@@ -443,10 +448,10 @@ class CSessionTestRenderer : public Render::IHyprRenderer {
         ASSERT_TRUE(ctx.sceneResources()->bufferDescription());
         const auto& description = *ctx.sceneResources()->bufferDescription();
         EXPECT_EQ(description.format, DRM_FORMAT_ARGB8888);
-        EXPECT_EQ(description.imageDescription, NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        EXPECT_EQ(description.imageDescription, NColorManagement::getDefaultImageDescription());
         ASSERT_TRUE(ctx.sceneResources()->blurFramebuffer());
         EXPECT_EQ(ctx.sceneResources()->blurFramebuffer()->m_drmFormat, DRM_FORMAT_ARGB8888);
-        EXPECT_EQ(ctx.sceneResources()->blurFramebuffer()->imageDescription(), NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        EXPECT_EQ(ctx.sceneResources()->blurFramebuffer()->imageDescription(), NColorManagement::getDefaultImageDescription());
         m_resources.emplace_back(ctx.sceneResources());
         ++m_begins;
         // Keep output and working FB distinct so setting only currentFB's
@@ -1080,6 +1085,31 @@ TEST_F(CWorkspaceCaptureFrameTest, StaleSessionBlocksDirectScanoutOnlyWhileSubmi
     EXPECT_FALSE(Screenshare::mgr()->outputNeedsCopyFB(m_monitor));
     session->stop();
     EXPECT_FALSE(Screenshare::mgr()->isOutputDSBlocked(m_monitor));
+}
+
+TEST_F(CWorkspaceCaptureFrameTest, TransferChangeRebuildsWorkspaceCaptureAndBlurTargets) {
+    auto session = Screenshare::mgr()->newSession(m_client, source());
+    ASSERT_TRUE(session);
+    capture(*session);
+    ASSERT_EQ(renderer().m_resources.size(), 1U);
+    const auto first = renderer().m_resources.front().lock();
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first->bufferDescription()->imageDescription, NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+
+    const auto                                       mgr   = sc<Config::Lua::CConfigManager*>(Config::mgr().get());
+    const auto&                                      curve = mgr->m_configValues.at("render.cm_sdr_eotf");
+    std::unique_ptr<lua_State, decltype(&lua_close)> lua{luaL_newstate(), lua_close};
+    ASSERT_TRUE(lua);
+    lua_pushliteral(lua.get(), "gamma22");
+    ASSERT_EQ(curve->parse(lua.get()).errorCode, Config::Lua::PARSE_ERROR_OK);
+    capture(*session, true);
+    ASSERT_EQ(renderer().m_resources.size(), 2U);
+    const auto second = renderer().m_resources.back().lock();
+    ASSERT_TRUE(second);
+    EXPECT_NE(first, second);
+    EXPECT_EQ(second->bufferDescription()->imageDescription, NColorManagement::DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
+    EXPECT_EQ(second->blurFramebuffer()->imageDescription(), NColorManagement::DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
+    curve->reset();
 }
 
 TEST_F(CWorkspaceCaptureFrameTest, DmaAndShmRetainSessionOwnedSRGBResourcesThroughDeferredEnd) {

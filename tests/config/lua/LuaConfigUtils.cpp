@@ -249,6 +249,20 @@ TEST(ConfigLuaUtils, wholeMonitorIsSupportedOnlyByBorderGradients) {
     EXPECT_EQ(supportedCount, std::size(SUPPORTED));
 }
 
+TEST(ConfigValues, colorManagementVersionOptionIsDeprecated) {
+    for (const auto& value : Values::getConfigValues()) {
+        if (std::string_view{value->name()} != "experimental:wp_cm_1_2")
+            continue;
+
+        ASSERT_NE(dynamic_cast<Values::CBoolValue*>(value.get()), nullptr);
+        const auto notice = value->deprecationNotice();
+        ASSERT_TRUE(notice.has_value());
+        EXPECT_STREQ(*notice, "no longer does anything, the latest wp-color-management-v1 version is always enabled.");
+        return;
+    }
+    FAIL() << "Existing configurations must still recognize experimental:wp_cm_1_2";
+}
+
 TEST(ConfigValues, valueOptionsCopyDeprecationNotice) {
     constexpr const char* NOTICE = "use another option";
 

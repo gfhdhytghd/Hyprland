@@ -240,7 +240,6 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
     Render::renderer()->startRenderPass(ctx);
     if (SCANOUT) {
         ctx.m_blockSurfaceFeedback = true; // ds already sent feedback for this buffer
-        ctx.m_clipTonemap          = true;
         Render::renderer()->renderWindow(ctx, SCANOUT, PMONITOR, SCANOUT->presentation().renderPresentation(nullptr), Time::steadyNow(), false, Render::RENDER_PASS_ALL, true,
                                          true);
     } else {
@@ -468,14 +467,17 @@ void CScreenshareFrame::render(Render::CRenderContext& ctx) {
 }
 
 bool CScreenshareFrame::beginCopy(SP<Render::IFramebuffer> framebuffer) {
-    const bool             WORKSPACE = m_session->m_type == SHARE_WORKSPACE;
+    const bool             WORKSPACE   = m_session->m_type == SHARE_WORKSPACE;
+    const auto             description = NColorManagement::getDefaultImageDescription();
     Render::SRenderOptions options;
     if (WORKSPACE) {
-        if (!m_session->m_sceneResources)
+        // A session may span a change to render:cm_sdr_eotf. Recreate the immutable scene description and its blur cache together.
+        const auto& resources = m_session->m_sceneResources;
+        if (!resources || !resources->bufferDescription() || resources->bufferDescription()->imageDescription != description)
             m_session->m_sceneResources = makeShared<Render::CSceneResources>(Render::renderer()->createFB("workspace capture blur"),
                                                                               Render::SSceneBufferDescription{
                                                                                   .format           = DRM_FORMAT_ARGB8888,
-                                                                                  .imageDescription = NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION,
+                                                                                  .imageDescription = description,
                                                                               });
         options.sceneResources = m_session->m_sceneResources;
     }
@@ -487,8 +489,9 @@ bool CScreenshareFrame::beginCopy(SP<Render::IFramebuffer> framebuffer) {
         return false;
 
     auto& ctx = Render::renderer()->context();
-    ctx.m_data.outFB->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    ctx.m_data.outFB->setImageDescription(description);
     ctx.m_data.blockScreenShader = true;
+    ctx.m_captureTonemap         = true;
     ctx.m_renderingCapture       = WORKSPACE;
     ctx.m_blockSurfaceFeedback   = WORKSPACE;
     return true;
@@ -545,7 +548,7 @@ bool CScreenshareFrame::copyShm() {
     auto outFB = Render::renderer()->createFB();
     if (!outFB || !outFB->alloc(m_bufferSize.x, m_bufferSize.y, shm.format))
         return false;
-    outFB->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    outFB->setImageDescription(NColorManagement::getDefaultImageDescription());
 
     if (!beginCopy(outFB)) {
         LOG(Log::ERR, "Can't copy: failed to begin rendering");
@@ -601,7 +604,7 @@ void CScreenshareFrame::storeTempFB() {
     const auto FORMAT = DMABUF.success ? DMABUF.format : m_buffer->shm().format;
     if (!m_permissionSnapshot || !m_permissionSnapshot->alloc(m_bufferSize.x, m_bufferSize.y, FORMAT))
         return;
-    m_permissionSnapshot->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    m_permissionSnapshot->setImageDescription(NColorManagement::getDefaultImageDescription());
 
     CRegion fakeDamage = {0, 0, m_bufferSize.x, m_bufferSize.y};
 
@@ -617,6 +620,7 @@ void CScreenshareFrame::storeTempFB() {
     });
 
     auto&                     ctx = Render::renderer()->context();
+    ctx.m_captureTonemap          = true;
     switch (m_session->m_type) {
         case SHARE_REGION: // TODO: could this be better? this is how screencopy works
         case SHARE_MONITOR: renderMonitor(ctx); break;

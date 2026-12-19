@@ -452,6 +452,12 @@ TEST_F(CColorManagementProtocolTest, VersionOneRejectsCompoundPower) {
     expectError(3, WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF);
 }
 
+TEST_F(CColorManagementProtocolTest, VersionOneRejectsExtendedSRGB) {
+    createParams();
+    request(3, 1, {WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_SRGB});
+    expectError(3, WP_IMAGE_DESCRIPTION_CREATOR_PARAMS_V1_ERROR_INVALID_TF);
+}
+
 TEST_F(CColorManagementProtocolTest, VersionTwoRejectsDeprecatedSRGB) {
     createParams(2);
     request(3, 1, {WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB});

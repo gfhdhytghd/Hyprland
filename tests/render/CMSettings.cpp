@@ -1,6 +1,7 @@
 #include <render/CMSettings.hpp>
 #include <helpers/TransferFunction.hpp>
 #include <gtest/gtest.h>
+#include <cmath>
 
 using namespace Render;
 using namespace NColorManagement;
@@ -142,4 +143,105 @@ TEST(CMSettings, ToneMapDrawsReuseTargetPrimaryMatrices) {
     EXPECT_EQ(Hyprgraphics::CMatrix3{cached.inverse}.mat(), expected.invert().mat());
     EXPECT_NE(&CPrimaries::from(CM_PRIMARIES_SRGB)->d65Matrices(), &cached);
     EXPECT_EQ(&CPrimaries::from(CM_PRIMARIES_DCI_P3)->d65Matrices(), &cached);
+}
+
+TEST(CMSettings, NoOpUsesResolvedTransferFunctionAndAnchoredRange) {
+    CCMSettingsCache cache;
+    const auto       target      = DEFAULT_SRGB_IMAGE_DESCRIPTION;
+    auto             description = DEFAULT_GAMMA22_IMAGE_DESCRIPTION->value();
+    description.luminances.min *= 2;
+    description.luminances.max *= 2;
+    description.luminances.reference *= 2;
+    const auto source = CImageDescription::from(description);
+    ASSERT_TRUE(source->needsCM(target));
+    const auto resolved = cache.get(source, target, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB});
+    EXPECT_TRUE(isNoOpConversion(source, target, resolved));
+    EXPECT_FALSE(isNoOpConversion(source, target, cache.get(source, target, {})));
+    EXPECT_FALSE(isNoOpConversion(source, target, cache.get(source, target, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB, .needsSDRmod = true, .sdrSaturation = 0.5F})));
+
+    description.primariesNamed = CM_PRIMARIES_BT2020;
+    const auto wide            = CImageDescription::from(description);
+    EXPECT_FALSE(isNoOpConversion(wide, target, cache.get(wide, target, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB})));
+    description.primariesNamed = CM_PRIMARIES_SRGB;
+    description.icc.present    = true;
+    const auto icc             = CImageDescription::from(description);
+    EXPECT_FALSE(isNoOpConversion(icc, target, cache.get(icc, target, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB})));
+}
+
+TEST(CMSettings, NoOpPreservesToneMappingAndNarrowRanges) {
+    CCMSettingsCache cache;
+    auto             description        = DEFAULT_HDR_IMAGE_DESCRIPTION->value();
+    description.masteringLuminances.max = 1000;
+    const auto target                   = CImageDescription::from(description);
+    description.masteringLuminances.max = 4000;
+    const auto source                   = CImageDescription::from(description);
+    const auto mapped                   = cache.get(source, target, {.sourceTF = CM_TRANSFER_FUNCTION_ST2084_PQ});
+    ASSERT_TRUE(mapped.needsTonemap);
+    EXPECT_FALSE(isNoOpConversion(source, target, mapped));
+
+    description.transferFunction    = CM_TRANSFER_FUNCTION_BT1886;
+    description.masteringLuminances = {};
+    description.luminances          = {.min = 4095.9999, .max = 4096, .reference = 4096};
+    const auto narrow               = CImageDescription::from(description);
+    description.luminances.min      = 4095.9998;
+    const auto wider                = CImageDescription::from(description);
+    EXPECT_FALSE(isNoOpConversion(narrow, wider, cache.get(narrow, wider, {.sourceTF = CM_TRANSFER_FUNCTION_BT1886})));
+}
+
+TEST(CMSettings, MatchingRangesCannotHideLinearMatrixScaleOrHLGDisplayPeak) {
+    CCMSettingsCache cache;
+    for (const auto tf : {CM_TRANSFER_FUNCTION_LINEAR, CM_TRANSFER_FUNCTION_HLG}) {
+        auto description             = DEFAULT_SRGB_IMAGE_DESCRIPTION->value();
+        description.transferFunction = tf;
+        description.luminances       = {.min = 0, .max = 1000, .reference = 203};
+        const auto target            = CImageDescription::from(description);
+        description.luminances       = {.min = 0, .max = 2000, .reference = 406};
+        const auto source            = CImageDescription::from(description);
+        const auto settings          = cache.get(source, target, {.sourceTF = tf});
+        ASSERT_EQ(settings.srcTFRange.max, settings.dstTFRange.max);
+        ASSERT_FALSE(settings.needsTonemap);
+        EXPECT_FALSE(isNoOpConversion(source, target, settings));
+    }
+}
+
+TEST(CMSettings, SDRBlackTracksOutputWithoutLosingHeadroom) {
+    auto source       = DEFAULT_SRGB_IMAGE_DESCRIPTION->value();
+    auto target       = DEFAULT_GAMMA22_IMAGE_DESCRIPTION->value();
+    source.luminances = {.min = 0.5, .max = 100, .reference = 100};
+    target.luminances = {.min = 0.1, .max = 80, .reference = 80};
+    CCMSettingsCache cache;
+    const auto       dst    = CImageDescription::from(target);
+    const auto       mapped = cache.get(CImageDescription::from(source), dst, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB});
+    EXPECT_DOUBLE_EQ(mapped.srcTFRange.min, target.luminances.min);
+    EXPECT_DOUBLE_EQ(mapped.srcTFRange.max, target.luminances.reference);
+    source.luminances.max = 200;
+    const auto extended   = cache.get(CImageDescription::from(source), dst, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB});
+    EXPECT_DOUBLE_EQ(extended.srcTFRange.min, 0.4);
+    EXPECT_DOUBLE_EQ(extended.srcTFRange.max, 160);
+    EXPECT_TRUE(extended.needsTonemap);
+}
+
+TEST(CMSettings, CaptureBlackUsesOutputReferenceAndRejectsCollapsedRanges) {
+    EXPECT_DOUBLE_EQ(captureBlack(0.2, 203), 16.0 / 203);
+    EXPECT_DOUBLE_EQ(captureBlack(0.2, 400), 0.04);
+    EXPECT_DOUBLE_EQ(captureBlack(0, 203), 0);
+    EXPECT_DOUBLE_EQ(captureBlack(-1, 203), SDR_MIN_LUMINANCE);
+    EXPECT_DOUBLE_EQ(captureBlack(203, 203), SDR_MIN_LUMINANCE);
+    EXPECT_DOUBLE_EQ(captureBlack(0, 0), SDR_MIN_LUMINANCE);
+}
+
+TEST(CMSettings, UnmodifiedSRGBCopyConvertsToGammaCaptureExactlyOnce) {
+    CCMSettingsCache cache;
+    const auto       mirror   = DEFAULT_SRGB_IMAGE_DESCRIPTION;
+    const auto       capture  = DEFAULT_GAMMA22_IMAGE_DESCRIPTION;
+    const auto       settings = cache.get(mirror, capture, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB});
+    EXPECT_FALSE(isNoOpConversion(mirror, capture, settings));
+    EXPECT_FALSE(settings.needsSDRmod);
+    EXPECT_FALSE(settings.needsTonemap);
+    for (double signal : {0., 0.03, 0.5, 1.}) {
+        const auto   color  = convertColor(RGBAColor{{.r = signal, .g = signal, .b = signal, .a = 1}}, mirror, capture, settings);
+        const double linear = signal <= 0.04045 ? signal / 12.92 : std::pow((signal + 0.055) / 1.055, 2.4);
+        EXPECT_NEAR(color.c.g, std::pow(linear, 1. / 2.2), 1e-5);
+    }
+    EXPECT_TRUE(isNoOpConversion(mirror, mirror, cache.get(mirror, mirror, {.sourceTF = CM_TRANSFER_FUNCTION_SRGB})));
 }

@@ -24,6 +24,9 @@ namespace Render {
     // The same policy for a surface: it counts as CM-aware while a description is applied to it.
     NColorManagement::eTransferFunction surfaceSourceTF(const SSurfaceState& current, NColorManagement::eTransferFunction source, NTransferFunction::eTF policy);
 
+    STFRange sourceLuminanceRange(const NColorManagement::SImageDescription& source, const NColorManagement::SImageDescription& target, double referenceScale);
+    double   captureBlack(double black, double reference);
+
     // Resolved policy inputs, rather than the identity/address of a surface or
     // monitor. Equal inputs must produce equal settings across nested draws.
     struct SCMSettingsInputs {

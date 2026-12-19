@@ -513,6 +513,24 @@ TEST_F(CMonitorCopyColorTest, SDRMonitorCopyKeepsReferenceWhiteFromPQAndFP16Scen
     }
 }
 
+TEST_F(CMonitorCopyColorTest, CapturesToneMapBothSDRTransfersIndependentlyOfPhysicalMirrors) {
+    using namespace NColorManagement;
+    auto& ctx = renderer().context();
+    for (const auto& target : {DEFAULT_SRGB_IMAGE_DESCRIPTION, DEFAULT_GAMMA22_IMAGE_DESCRIPTION}) {
+        ctx.m_captureTonemap = true;
+        const auto capture   = renderer().getCMSettings(ctx, DEFAULT_HDR_IMAGE_DESCRIPTION, target, nullptr, false, -1.F, false, true);
+        EXPECT_EQ(capture.targetTF, target->value().transferFunction);
+        EXPECT_TRUE(capture.needsTonemap);
+        EXPECT_EQ(capture.tonemapMode, 1);
+        EXPECT_GT(capture.maxLuminance, capture.dstMaxLuminance);
+
+        ctx.m_captureTonemap = false;
+        const auto physical  = renderer().getCMSettings(ctx, DEFAULT_HDR_IMAGE_DESCRIPTION, target, nullptr, false, -1.F, false, true);
+        EXPECT_EQ(physical.tonemapMode, 2);
+        EXPECT_EQ(physical.maxLuminance, physical.dstMaxLuminance);
+    }
+}
+
 SP<IHLBuffer> CDMABUFBufferTest::createdBuffer() {
     auto resource = wl_client_get_object(m_client, 3);
     if (!resource)

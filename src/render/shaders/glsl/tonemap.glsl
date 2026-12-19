@@ -90,23 +90,23 @@ vec4 tonemap(vec4 color, mat3 dstXYZ, mat3 dstD65XYZ, mat3 dstD65XYZInverse, flo
     vec3  ICtCp = ICtCpPQ * lms;
     float I1    = ICtCp[0];
 
-#if USE_ALT_TONEMAP
-    // suggested by LionHeartP
-    float luminance    = pqDecode(I1);
-    float newLuminance = luminance;
-    float kneeRatio    = clamp(dstMaxLuminance / maxLuminance, 0.5, 0.85);
-    float knee         = dstMaxLuminance * kneeRatio;
-    if (luminance > knee) {
-        float alpha  = (maxLuminance - dstMaxLuminance) / ((maxLuminance - knee) * (dstMaxLuminance - knee));
-        newLuminance = knee + (luminance - knee) / (1.0 + alpha * (luminance - knee));
+    if (tonemapMode == 3) {
+        // suggested by LionHeartP
+        float luminance    = pqDecode(I1);
+        float newLuminance = luminance;
+        float kneeRatio    = clamp(dstMaxLuminance / maxLuminance, 0.5, 0.85);
+        float knee         = dstMaxLuminance * kneeRatio;
+        if (luminance > knee) {
+            float alpha  = (maxLuminance - dstMaxLuminance) / ((maxLuminance - knee) * (dstMaxLuminance - knee));
+            newLuminance = knee + (luminance - knee) / (1.0 + alpha * (luminance - knee));
+        }
+        ICtCp[0] = pqEncode(newLuminance);
+    } else {
+        ICtCp[0] = bt2390EETF(I1, srcMinLuminance, maxLuminance, dstMinLuminance, dstMaxLuminance);
+        // BT.2390 keeps the saturation of mapped colors by scaling chroma with the intensity change.
+        if (I1 > 0.0 && ICtCp[0] > 0.0)
+            ICtCp.yz *= min(I1 / ICtCp[0], ICtCp[0] / I1);
     }
-    ICtCp[0] = pqEncode(newLuminance);
-#else
-    ICtCp[0] = bt2390EETF(I1, srcMinLuminance, maxLuminance, dstMinLuminance, dstMaxLuminance);
-    // BT.2390 keeps the saturation of mapped colors by scaling chroma with the intensity change.
-    if (I1 > 0.0 && ICtCp[0] > 0.0)
-        ICtCp.yz *= min(I1 / ICtCp[0], ICtCp[0] / I1);
-#endif
 
     color = vec4(fromLMS * toLinear(vec4(ICtCpPQInv * ICtCp, 1.0), CM_TRANSFER_FUNCTION_ST2084_PQ).rgb * HDR_MAX_LUMINANCE, color[3]);
 

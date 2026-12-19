@@ -66,7 +66,6 @@ namespace NColorManagement {
         CM_TRANSFER_FUNCTION_LOG_316    = 7,
         CM_TRANSFER_FUNCTION_XVYCC      = 8,
         CM_TRANSFER_FUNCTION_SRGB       = 9,
-        CM_TRANSFER_FUNCTION_EXT_SRGB   = 10,
         CM_TRANSFER_FUNCTION_ST2084_PQ  = 11,
         CM_TRANSFER_FUNCTION_ST428      = 12,
         CM_TRANSFER_FUNCTION_HLG        = 13,
@@ -109,7 +108,6 @@ namespace NColorManagement {
             case CM_TRANSFER_FUNCTION_LOG_316: return "TF:LOG_316";
             case CM_TRANSFER_FUNCTION_XVYCC: return "TF:XVYCC";
             case CM_TRANSFER_FUNCTION_SRGB: return "TF:SRGB";
-            case CM_TRANSFER_FUNCTION_EXT_SRGB: return "TF:EXT_SRGB";
             case CM_TRANSFER_FUNCTION_ST2084_PQ: return "TF:ST2084_PQ";
             case CM_TRANSFER_FUNCTION_ST428: return "TF:ST428";
             case CM_TRANSFER_FUNCTION_HLG: return "TF:HLG";
@@ -313,7 +311,6 @@ namespace NColorManagement {
                 case CM_TRANSFER_FUNCTION_LOG_100:
                 case CM_TRANSFER_FUNCTION_LOG_316:
                 case CM_TRANSFER_FUNCTION_XVYCC:
-                case CM_TRANSFER_FUNCTION_EXT_SRGB:
                 case CM_TRANSFER_FUNCTION_ST428:
                 case CM_TRANSFER_FUNCTION_SRGB:
                 default: return sdrMinLuminance >= 0 ? sdrMinLuminance : SDR_MIN_LUMINANCE;
@@ -333,7 +330,6 @@ namespace NColorManagement {
                 case CM_TRANSFER_FUNCTION_LOG_100:
                 case CM_TRANSFER_FUNCTION_LOG_316:
                 case CM_TRANSFER_FUNCTION_XVYCC:
-                case CM_TRANSFER_FUNCTION_EXT_SRGB:
                 case CM_TRANSFER_FUNCTION_ST428:
                 case CM_TRANSFER_FUNCTION_SRGB:
                 default: return sdrMaxLuminance >= 0 ? sdrMaxLuminance : SDR_MAX_LUMINANCE;
@@ -352,7 +348,6 @@ namespace NColorManagement {
                 case CM_TRANSFER_FUNCTION_LOG_100:
                 case CM_TRANSFER_FUNCTION_LOG_316:
                 case CM_TRANSFER_FUNCTION_XVYCC:
-                case CM_TRANSFER_FUNCTION_EXT_SRGB:
                 case CM_TRANSFER_FUNCTION_ST428:
                 case CM_TRANSFER_FUNCTION_SRGB:
                 default: return sdrRefLuminance >= 0 ? sdrRefLuminance : SDR_REF_LUMINANCE;
@@ -429,6 +424,8 @@ namespace NColorManagement {
     double            decodeChannel(double signal, eTransferFunction tf, Render::STFRange range);
     double            encodeChannel(double luminance, eTransferFunction tf, Render::STFRange range);
     CHyprColor        convertColor(const CHyprColor& color, PImageDescription srcDesc, PImageDescription dstDesc, const Render::SCMSettings& settings);
+
+    bool              isNoOpConversion(const PImageDescription& srcDesc, const PImageDescription& dstDesc, const Render::SCMSettings& settings);
 
     PImageDescription getDefaultImageDescription();
 

@@ -22,7 +22,7 @@ using namespace NColorManagement;
 static std::map<std::string, std::string> surfaceDefines() {
     std::map<std::string, std::string> defines;
     for (const auto name : {"RGBA", "DISCARD", "TINT", "ROUNDING", "CM", "TONEMAP", "SDR_MOD", "BLUR", "ICC", "MIRROR", "MOTION_BLUR", "BLUR_ALPHA_MASK", "BLUR_MATTE",
-                            "ALT_TONEMAP", "BLUR_PROPORTIONAL", "EXTERNAL"})
+                            "BLUR_PROPORTIONAL", "EXTERNAL"})
         defines[std::string("USE_") + name] = "0";
     return defines;
 }
@@ -34,23 +34,22 @@ TEST(ColorManagementShader, SurfaceAndBlurVariantsCompile) {
 
     CShaderLoader loader(SHADER_INCLUDES, FRAG_SHADERS);
     for (const auto fragment : {SH_FRAG_SURFACE, SH_FRAG_BLURPREPARE, SH_FRAG_BLURFINISH, SH_FRAG_PRISMFINISH, SH_FRAG_BORDER1, SH_FRAG_INNER_GLOW}) {
-        for (const auto tf : {CM_TRANSFER_FUNCTION_BT1886, CM_TRANSFER_FUNCTION_EXT_LINEAR, CM_TRANSFER_FUNCTION_ST2084_PQ, CM_TRANSFER_FUNCTION_HLG}) {
+        for (const auto tf : {CM_TRANSFER_FUNCTION_BT1886, CM_TRANSFER_FUNCTION_EXT_LINEAR, CM_TRANSFER_FUNCTION_SRGB, CM_TRANSFER_FUNCTION_ST2084_PQ, CM_TRANSFER_FUNCTION_HLG}) {
             for (const auto extra :
                  {0, sc<int>(SH_FEAT_SDR_MOD), sc<int>(SH_FEAT_MIRROR), sc<int>(SH_FEAT_TONEMAP | SH_FEAT_MIRROR), sc<int>(SH_FEAT_TONEMAP | SH_FEAT_SDR_MOD | SH_FEAT_MIRROR),
-                  sc<int>(SH_FEAT_ICC | SH_FEAT_MIRROR), sc<int>(SH_FEAT_TONEMAP | SH_FEAT_SDR_MOD | SH_FEAT_ALT_TONEMAP)}) {
+                  sc<int>(SH_FEAT_ICC | SH_FEAT_MIRROR), sc<int>(SH_FEAT_TONEMAP | SH_FEAT_SDR_MOD)}) {
                 if (fragment == SH_FRAG_BLURPREPARE && extra != 0)
                     continue;
                 if (fragment != SH_FRAG_SURFACE && fragment != SH_FRAG_BORDER1 && fragment != SH_FRAG_INNER_GLOW && (extra & (SH_FEAT_TONEMAP | SH_FEAT_ICC | SH_FEAT_MIRROR)))
                     continue;
-                auto defines               = surfaceDefines();
-                defines["USE_CM"]          = "1";
-                defines["USE_TONEMAP"]     = extra & SH_FEAT_TONEMAP ? "1" : "0";
-                defines["USE_SDR_MOD"]     = extra & SH_FEAT_SDR_MOD ? "1" : "0";
-                defines["USE_MIRROR"]      = extra & SH_FEAT_MIRROR ? "1" : "0";
-                defines["USE_ICC"]         = extra & SH_FEAT_ICC ? "1" : "0";
-                defines["USE_ALT_TONEMAP"] = extra & SH_FEAT_ALT_TONEMAP ? "1" : "0";
-                defines["SOURCE_TF"]       = std::to_string(sc<int>(tf));
-                defines["TARGET_TF"]       = std::to_string(sc<int>(tf));
+                auto defines           = surfaceDefines();
+                defines["USE_CM"]      = "1";
+                defines["USE_TONEMAP"] = extra & SH_FEAT_TONEMAP ? "1" : "0";
+                defines["USE_SDR_MOD"] = extra & SH_FEAT_SDR_MOD ? "1" : "0";
+                defines["USE_MIRROR"]  = extra & SH_FEAT_MIRROR ? "1" : "0";
+                defines["USE_ICC"]     = extra & SH_FEAT_ICC ? "1" : "0";
+                defines["SOURCE_TF"]   = std::to_string(sc<int>(tf));
+                defines["TARGET_TF"]   = std::to_string(sc<int>(tf));
                 SCOPED_TRACE(FRAG_SHADERS[fragment] + " TF=" + std::to_string(sc<int>(tf)) + " features=" + std::to_string(extra));
                 EXPECT_TRUE(compiler.compile(loader.process(FRAG_SHADERS[fragment], defines), GL_FRAGMENT_SHADER));
             }
@@ -102,6 +101,30 @@ TEST(ColorManagementShader, ExternalSurfaceCompilesWithMotionBlurAndColorManagem
     defines["SOURCE_TF"]       = std::to_string(sc<int>(CM_TRANSFER_FUNCTION_ST2084_PQ));
     defines["TARGET_TF"]       = std::to_string(sc<int>(CM_TRANSFER_FUNCTION_BT1886));
     EXPECT_TRUE(compiler.compile(loader.process(FRAG_SHADERS[SH_FRAG_SURFACE], defines), GL_FRAGMENT_SHADER));
+}
+
+TEST(ColorManagementShader, MirrorAndDisplayCanUseDifferentToneCurves) {
+    CShaderCompiler compiler;
+    if (!compiler.initialize(3) || !compiler.canDraw())
+        GTEST_SKIP() << "Requires surfaceless GLES 3 with float render targets";
+
+    CShaderLoader loader(SHADER_INCLUDES, FRAG_SHADERS);
+    auto          defines  = surfaceDefines();
+    defines["USE_MIRROR"]  = "1";
+    defines["USE_TONEMAP"] = "1";
+    const auto fragment    = std::string{"#version 300 es\n#define ALLOW_INCLUDES\nprecision highp float;\n"} + loader.process("cm_helpers.glsl", defines) + R"(
+        out vec4 result;
+        uniform int mode;
+        float mapped(int curve) {
+            return tonemap(vec4(80.0, 80.0, 80.0, 1.0), BT709toXYZ, BT709toXYZ, XYZtoBT709, 0.0, 1000.0, 80.0, 0.0, curve).g;
+        }
+        void main() { result = vec4(mapped(1), mapped(mode), 0.0, 1.0); }
+    )";
+    RGBA       result{};
+    ASSERT_TRUE(compiler.draw({.fragment = fragment, .uniforms = [](GLuint program) { glUniform1i(glGetUniformLocation(program, "mode"), 3); }}, result));
+    // A neutral 80 cd/m² input on a 1000 cd/m² source, mapped to 80 cd/m² by BT.2390 and the alternative knee curve.
+    EXPECT_NEAR(result[0], 53.344F, 0.1F);
+    EXPECT_NEAR(result[1], 60.426F, 0.1F);
 }
 
 TEST(ColorManagementShader, NarrowBT1886TransferRetainsSignal) {

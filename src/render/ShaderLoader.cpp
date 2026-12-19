@@ -207,7 +207,6 @@ std::string CShaderLoader::getDefines(const SShaderVariant& variant) {
         {"USE_MOTION_BLUR", SH_FEAT_MOTION_BLUR},
         {"USE_BLUR_ALPHA_MASK", SH_FEAT_BLUR_ALPHA_MASK},
         {"USE_BLUR_MATTE", SH_FEAT_BLUR_MATTE},
-        {"USE_ALT_TONEMAP", SH_FEAT_ALT_TONEMAP},
         {"USE_BLUR_PROPORTIONAL", SH_FEAT_BLUR_PROPORTIONAL},
         {"USE_EXTERNAL", SH_FEAT_EXTERNAL},
     });
@@ -279,7 +278,7 @@ std::string CShaderLoader::process(const std::string& filename, const std::map<s
 std::string CShaderLoader::getVariantSource(ePreparedFragmentShader frag, SShaderVariant variant) {
     static const auto PCM = CConfigValue<Config::BOOL>("render:cm_enabled");
     if (m_gles2 || !*PCM)
-        variant.features &= ~(SH_FEAT_CM | SH_FEAT_TONEMAP | SH_FEAT_ALT_TONEMAP | SH_FEAT_SDR_MOD);
+        variant.features &= ~(SH_FEAT_CM | SH_FEAT_TONEMAP | SH_FEAT_SDR_MOD);
 
     if (m_gles2)
         variant.features &= ~(SH_FEAT_ICC | SH_FEAT_MIRROR | SH_FEAT_MOTION_BLUR);

@@ -1,5 +1,5 @@
 #include "HardwareCM.hpp"
-#include "../../render/types.hpp"
+#include "../../render/CMSettings.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -83,11 +83,11 @@ std::optional<SHardwareCM> NColorManagement::buildHardwareCM(const SImageDescrip
     // Same anchoring as IHyprRenderer::getCMSettings.
     const bool sdrToHDR = (source.transferFunction == CM_TRANSFER_FUNCTION_SRGB || source.transferFunction == CM_TRANSFER_FUNCTION_GAMMA22) &&
         target.transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ;
-    const double     referenceScale = referenceLuminanceScale(source, target);
-    const float      sdrBrightness  = sdrToHDR && params.sdrBrightness > 0 ? params.sdrBrightness : 1.F;
-    const float      sdrSaturation  = sdrToHDR && params.sdrSaturation > 0 ? params.sdrSaturation : 1.F;
+    const double referenceScale = referenceLuminanceScale(source, target);
+    const float  sdrBrightness  = sdrToHDR && params.sdrBrightness > 0 ? params.sdrBrightness : 1.F;
+    const float  sdrSaturation  = sdrToHDR && params.sdrSaturation > 0 ? params.sdrSaturation : 1.F;
 
-    Render::STFRange sourceRange = {.min = source.encodingMinLuminance() * referenceScale, .max = source.encodingMaxLuminance() * referenceScale};
+    auto         sourceRange = Render::sourceLuminanceRange(source, target, referenceScale);
     if (sdrToHDR && params.sdrBlack.has_value() && *params.sdrBlack >= 0)
         sourceRange.min = *params.sdrBlack;
     const Render::STFRange targetRange = {.min = target.encodingMinLuminance(), .max = target.encodingMaxLuminance()};

@@ -240,7 +240,7 @@ bool CImageDescription::needsCM(SP<const CImageDescription> target) const {
         || m_imageDescription.isWindows != target->m_imageDescription.isWindows || m_imageDescription.isInternal != target->m_imageDescription.isInternal ||
         m_imageDescription.transferFunction != target->m_imageDescription.transferFunction //
         //|| m_imageDescription.transferFunctionPower != target->m_imageDescription.transferFunctionPower // TODO unsupported
-        || m_imageDescription.getPrimaries() != target->m_imageDescription.getPrimaries() //
+        || m_primaries != target->m_primaries //
         // || m_imageDescription.masteringPrimaries != target->m_imageDescription.masteringPrimaries // TODO unused
         || m_imageDescription.luminances != target->m_imageDescription.luminances                         //
         || m_imageDescription.encodingMinLuminance() != target->m_imageDescription.encodingMinLuminance() //
@@ -466,17 +466,6 @@ static RGBAColor tfInvSRGB(RGBAColor color) {
     return tfInvLinPow(color, SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
 }
 
-static RGBAColor tfInvExtSRGB(RGBAColor color) {
-    // EXT sRGB is the sRGB transfer function mirrored around 0.
-    const auto absColor = tfInvSRGB({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
-    return {{
-        .r = absColor.c.r * sign(color.c.r),
-        .g = absColor.c.g * sign(color.c.g),
-        .b = absColor.c.b * sign(color.c.b),
-        .a = absColor.c.a,
-    }};
-}
-
 // Evaluate max(1+x, 0)^p - 1 without subtracting almost equal powers.
 static double pow1pm1(double x, double p) {
     return x <= -1.0 ? -1.0 : std::expm1(p * std::log1p(x));
@@ -497,10 +486,13 @@ static RGBAColor tfInvBT1886(RGBAColor color, Render::STFRange range = {.min = 0
     return color;
 }
 
+static RGBAColor tfInvBT709(RGBAColor color) {
+    return tfInvLinPow(color, BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
+}
+
 static RGBAColor tfInvXVYCC(RGBAColor color) {
-    // The inverse transfer function for XVYCC is the BT.709 transfer function mirrored around 0,
-    // same as what EXT sRGB is to sRGB.
-    const auto absColor = tfInvLinPow({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}}, BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
+    // XVYCC mirrors BT.709 around zero.
+    const auto absColor = tfInvBT709({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
     return {{
         .r = absColor.c.r * sign(color.c.r),
         .g = absColor.c.g * sign(color.c.g),
@@ -551,17 +543,6 @@ static RGBAColor tfSRGB(RGBAColor color) {
     return tfLinPow(color, SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
 }
 
-static RGBAColor tfExtSRGB(RGBAColor color) {
-    // EXT sRGB is the sRGB transfer function mirrored around 0.
-    const auto absColor = tfSRGB({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
-    return {{
-        .r = absColor.c.r * sign(color.c.r),
-        .g = absColor.c.g * sign(color.c.g),
-        .b = absColor.c.b * sign(color.c.b),
-        .a = absColor.c.a,
-    }};
-}
-
 static RGBAColor tfBT1886(RGBAColor color, Render::STFRange range = {.min = 0.01f, .max = 100.0f}) {
     if (range.max - range.min < 0.01 * range.min) {
         const double ratio    = (range.max - range.min) / range.min;
@@ -577,10 +558,13 @@ static RGBAColor tfBT1886(RGBAColor color, Render::STFRange range = {.min = 0.01
     return color;
 }
 
+static RGBAColor tfBT709(RGBAColor color) {
+    return tfLinPow(color, BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
+}
+
 static RGBAColor tfXVYCC(RGBAColor color) {
-    // The transfer function for XVYCC is the BT.709 transfer function mirrored around 0,
-    // same as what EXT sRGB is to sRGB.
-    const auto absColor = tfLinPow({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}}, BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
+    // XVYCC mirrors BT.709 around zero.
+    const auto absColor = tfBT709({{.r = abs(color.c.r), .g = abs(color.c.g), .b = abs(color.c.b), .a = color.c.a}});
     return {{
         .r = absColor.c.r * sign(color.c.r),
         .g = absColor.c.g * sign(color.c.g),
@@ -636,7 +620,6 @@ static RGBAColor toLinearRGB(RGBAColor color, eTransferFunction tf) {
         case CM_TRANSFER_FUNCTION_GAMMA22: return tfGamma(color, 2.2);
         case CM_TRANSFER_FUNCTION_GAMMA28: return tfGamma(color, 2.8);
         case CM_TRANSFER_FUNCTION_HLG: return tfInvHLG(color, {.min = HDR_MIN_LUMINANCE, .max = HLG_MAX_LUMINANCE}, BT2020_LUMINANCE, HLG_MAX_LUMINANCE);
-        case CM_TRANSFER_FUNCTION_EXT_SRGB: return tfInvExtSRGB(color);
         case CM_TRANSFER_FUNCTION_BT1886: return tfInvBT1886(color);
         case CM_TRANSFER_FUNCTION_ST240: return tfInvST240(color);
         case CM_TRANSFER_FUNCTION_LOG_100: return tfLog(color, 2.0);
@@ -655,7 +638,6 @@ static RGBAColor fromLinearRGB(RGBAColor color, eTransferFunction tf) {
         case CM_TRANSFER_FUNCTION_GAMMA22: return tfGamma(color, 1.0 / 2.2);
         case CM_TRANSFER_FUNCTION_GAMMA28: return tfGamma(color, 1.0 / 2.8);
         case CM_TRANSFER_FUNCTION_HLG: return tfHLG(color, {.min = HDR_MIN_LUMINANCE, .max = HLG_MAX_LUMINANCE}, BT2020_LUMINANCE);
-        case CM_TRANSFER_FUNCTION_EXT_SRGB: return tfExtSRGB(color);
         case CM_TRANSFER_FUNCTION_BT1886: return tfBT1886(color);
         case CM_TRANSFER_FUNCTION_ST240: return tfST240(color);
         case CM_TRANSFER_FUNCTION_LOG_100: return tfInvLog(color, 2.0, 0.01);
@@ -793,7 +775,7 @@ static RGBAColor tonemap(RGBAColor color, const std::array<std::array<double, 3>
     double       Cp = (17933.0 * L - 17390.0 * M - 543.0 * S) / 4096.0;
     double       I2 = I1;
     if (settings.tonemapMode == 3) {
-        // Alternative curve suggested by LionHeartP, see USE_ALT_TONEMAP in tonemap.glsl.
+        // Alternative curve suggested by LionHeartP, see tonemapMode == 3 in tonemap.glsl.
         const double luminance = pqDecode(I1);
         const double kneeRatio = std::clamp(settings.dstMaxLuminance / settings.maxLuminance, 0.5f, 0.85f);
         const double knee      = settings.dstMaxLuminance * kneeRatio;
@@ -924,6 +906,18 @@ double NColorManagement::encodeChannel(double luminance, eTransferFunction tf, R
 CHyprColor NColorManagement::convertColor(const CHyprColor& color, PImageDescription srcDesc, PImageDescription dstDesc, const Render::SCMSettings& settings) {
     const auto& converted = convertColor(RGBAColor{{.r = color.r, .g = color.g, .b = color.b, .a = color.a}}, srcDesc, dstDesc, settings);
     return CHyprColor(converted.c.r, converted.c.g, converted.c.b, converted.c.a);
+}
+
+bool NColorManagement::isNoOpConversion(const PImageDescription& srcDesc, const PImageDescription& dstDesc, const Render::SCMSettings& settings) {
+    if (srcDesc->value().icc.present || dstDesc->value().icc.present || settings.needsTonemap || settings.needsSDRmod || settings.sourceTF != settings.targetTF)
+        return false;
+
+    // Linear sources carry this scale in the matrix. HLG uses the unscaled source peak for its OOTF.
+    if ((settings.sourceTF == CM_TRANSFER_FUNCTION_LINEAR || settings.sourceTF == CM_TRANSFER_FUNCTION_HLG) && settings.srcReferenceScale != 1.0)
+        return false;
+
+    // Relative tolerances on the endpoints can hide a large change in the span of narrow BT.1886 ranges.
+    return settings.srcTFRange.min == settings.dstTFRange.min && settings.srcTFRange.max == settings.dstTFRange.max && srcDesc->getPrimaries() == dstDesc->getPrimaries();
 }
 
 PImageDescription NColorManagement::getDefaultImageDescription() {

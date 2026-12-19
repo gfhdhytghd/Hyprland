@@ -283,6 +283,7 @@ TEST_F(CHDRImageDescriptionTest, GlobalSDRTransferReadsNewConfigBeforeRefresh) {
     lua_pushliteral(lua, "gamma22");
     EXPECT_EQ(value->parse(lua).errorCode, Config::Lua::PARSE_ERROR_OK);
     EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_GAMMA22);
+    EXPECT_EQ(getDefaultImageDescription(), DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
     EXPECT_EQ(NTransferFunction::fromConfig(true), NTransferFunction::TF_SRGB);
 
     lua_pushliteral(lua, "gama22");
@@ -291,6 +292,7 @@ TEST_F(CHDRImageDescriptionTest, GlobalSDRTransferReadsNewConfigBeforeRefresh) {
     lua_pushliteral(lua, "srgb");
     ASSERT_EQ(value->parse(lua).errorCode, Config::Lua::PARSE_ERROR_OK);
     EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_SRGB);
+    EXPECT_EQ(getDefaultImageDescription(), DEFAULT_SRGB_IMAGE_DESCRIPTION);
     value->reset();
     EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_DEFAULT);
     lua_close(lua);

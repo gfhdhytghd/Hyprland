@@ -25,6 +25,7 @@ uniform float srcMinLuminance;
 // Target primaries -> BT.709 with target reference white scaled to SDR white.
 uniform mat3 mirrorConvertMatrix;
 // Peaks of the drawn source and of the target after that scaling.
+uniform float mirrorSdrBlack;
 uniform float mirrorMaxLuminance;
 uniform float mirrorTargetMaxLuminance;
 
@@ -120,11 +121,6 @@ vec3 tfInvSRGB(vec3 color) {
     return tfInvLinPow(color, SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
 }
 
-vec3 tfInvExtSRGB(vec3 color) {
-    // EXT sRGB is the sRGB transfer function mirrored around 0.
-    return sign(color) * tfInvSRGB(abs(color));
-}
-
 // (1+x)^p - 1 without cancellation near zero. The quadratic expansion's
 // relative truncation error is below float epsilon for these exponents.
 float pow1pm1(float x, float p) {
@@ -148,8 +144,7 @@ vec3 tfInvBT1886(vec3 color, vec2 range) {
 }
 
 vec3 tfInvXVYCC(vec3 color) {
-    // The inverse transfer function for XVYCC is the BT.709 transfer function mirrored around 0,
-    // same as what EXT sRGB is to sRGB.
+    // The inverse transfer function for XVYCC is the BT.709 transfer function mirrored around 0.
     return sign(color) * tfInvLinPow(abs(color), BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
 }
 
@@ -187,11 +182,6 @@ vec3 tfSRGB(vec3 color) {
     return tfLinPow(color, SRGB_POW, SRGB_CUT, SRGB_SCALE, SRGB_ALPHA);
 }
 
-vec3 tfExtSRGB(vec3 color) {
-    // EXT sRGB is the sRGB transfer function mirrored around 0.
-    return sign(color) * tfSRGB(abs(color));
-}
-
 #if USE_ICC
 vec3 applyIcc3DLut(vec3 linearRgb01, highp sampler3D iccLut3D, float iccLutSize) {
     // The LUT uses display primaries with an sRGB shaper. Clamp after conversion from the FP16 work buffer.
@@ -216,8 +206,7 @@ vec3 tfBT1886(vec3 color, vec2 range) {
 }
 
 vec3 tfXVYCC(vec3 color) {
-    // The transfer function for XVYCC is the BT.709 transfer function mirrored around 0,
-    // same as what EXT sRGB is to sRGB.
+    // The transfer function for XVYCC is the BT.709 transfer function mirrored around 0.
     return sign(color) * tfLinPow(abs(color), BT709_POW, BT709_CUT, BT709_SCALE, BT709_ALPHA);
 }
 
@@ -239,8 +228,6 @@ vec3 toLinearRGB(vec3 color, int tf) {
         return pow(max(color, vec3(0.0)), vec3(2.8));
     if (tf == CM_TRANSFER_FUNCTION_HLG)
         return tfInvHLG(color, vec2(HDR_MIN_LUMINANCE, HLG_MAX_LUMINANCE - HDR_MIN_LUMINANCE), HLG_MAX_LUMINANCE, sourceLuminanceCoefficients);
-    if (tf == CM_TRANSFER_FUNCTION_EXT_SRGB)
-        return tfInvExtSRGB(color);
     if (tf == CM_TRANSFER_FUNCTION_BT1886)
         return tfInvBT1886(color, vec2(0.01, 100.0 - 0.01));
     if (tf == CM_TRANSFER_FUNCTION_ST240)
@@ -292,8 +279,6 @@ vec3 fromLinearRGB(vec3 color, int tf) {
         return pow(max(color, vec3(0.0)), vec3(1.0 / 2.8));
     if (tf == CM_TRANSFER_FUNCTION_HLG)
         return tfHLG(color, vec2(HDR_MIN_LUMINANCE, HLG_MAX_LUMINANCE - HDR_MIN_LUMINANCE));
-    if (tf == CM_TRANSFER_FUNCTION_EXT_SRGB)
-        return tfExtSRGB(color);
     if (tf == CM_TRANSFER_FUNCTION_BT1886)
         return tfBT1886(color, vec2(0.01, 100.0 - 0.01));
     if (tf == CM_TRANSFER_FUNCTION_ST240)
@@ -374,7 +359,7 @@ vec3 mapToGamut(vec3 color, vec2 range, vec3 luminanceCoefficients) {
 // Converts linear target light in nits to the BT.709 SDR unmodified copy, premultiplied and sRGB encoded.
 // Highlights above SDR white are mapped by the BT.2390 EETF, then out-of-gamut colors are clipped preserving hue.
 vec4 toMirror(vec3 nits, float peak, float alpha) {
-    vec2 range = vec2(SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE - SDR_MIN_LUMINANCE);
+    vec2 range = vec2(mirrorSdrBlack, SDR_MAX_LUMINANCE - mirrorSdrBlack);
     vec4 color = tonemap(vec4(mirrorConvertMatrix * nits, 1.0), BT709toXYZ, BT709toXYZ, XYZtoBT709, 0.0, peak, rangePeak(range), range.x, 1);
     color.rgb  = mapToGamut(color.rgb, range, BT709_LUMINANCE);
     return fromLinearNit(vec4(color.rgb * alpha, alpha), CM_TRANSFER_FUNCTION_SRGB, range);

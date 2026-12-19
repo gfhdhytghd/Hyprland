@@ -2187,23 +2187,33 @@ NColorManagement::eTransferFunction IHyprRenderer::effectiveSourceTF(CRenderCont
 SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManagement::PImageDescription imageDescription,
                                          const NColorManagement::PImageDescription targetImageDescription, SP<CWLSurfaceResource> surface, bool modifySDR, float sdrMinLuminance,
                                          bool shouldUseSurface, bool sdrMonitorCopy) {
-    // A composed HDR scene already has SDR white at the output reference. Preserve it when copying to SDR and limit brighter pixels.
-    // Captures of a direct scanout buffer clip to the capture target like the composed path.
-    const auto tonemapMode = ctx.m_clipTonemap || (sdrMonitorCopy && isHDR(imageDescription->value())) ?
-        2 :
-        (shouldUseSurface && ctx.m_data.currentWindow ? ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1) : 1);
-    const auto srcTF       = effectiveSourceTF(ctx, imageDescription, shouldUseSurface);
+    // Capture highlights with BT.2390 independently of the window's output tonemap rule.
+    int tonemapMode = 1;
+    if (!ctx.m_captureTonemap) {
+        if (sdrMonitorCopy && isHDR(imageDescription->value()))
+            tonemapMode = 2; // Physical SDR mirrors retain the output reference white.
+        else if (shouldUseSurface && ctx.m_data.currentWindow)
+            tonemapMode = ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1);
+    }
+    const auto srcTF = effectiveSourceTF(ctx, imageDescription, shouldUseSurface);
 
     const bool needsSDRmod = modifySDR && isSDR2HDR(ctx, imageDescription->value(), targetImageDescription->value());
-    return ctx.m_cmSettingsCache.get(imageDescription, targetImageDescription,
-                                     {
-                                         .sourceTF        = srcTF,
-                                         .tonemapMode     = tonemapMode,
-                                         .needsSDRmod     = needsSDRmod,
-                                         .sdrBrightness   = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_sdrBrightness : 1.F,
-                                         .sdrSaturation   = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_sdrSaturation : 1.F,
-                                         .sdrMinLuminance = sdrMinLuminance,
-                                     });
+    auto       settings    = ctx.m_cmSettingsCache.get(imageDescription, targetImageDescription,
+                                                       {
+                                                           .sourceTF        = srcTF,
+                                                           .tonemapMode     = tonemapMode,
+                                                           .needsSDRmod     = needsSDRmod,
+                                                           .sdrBrightness   = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_sdrBrightness : 1.F,
+                                                           .sdrSaturation   = ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_sdrSaturation : 1.F,
+                                                           .sdrMinLuminance = sdrMinLuminance,
+                                                       });
+    // Apply the capture range to this draw only. Nested output draws share the cache.
+    if (ctx.m_captureTonemap && ctx.m_data.pMonitor && isHDR(imageDescription->value()) && targetImageDescription == getDefaultImageDescription()) {
+        const auto& output = ctx.m_data.pMonitor->m_imageDescription->value();
+        if (isHDR(output))
+            settings.dstTFRange.min = captureBlack(sdrMinLuminance, output.luminances.reference);
+    }
+    return settings;
 }
 
 void IHyprRenderer::renderMirrored(CRenderContext& ctx) {
@@ -3350,12 +3360,13 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     if (!PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR)))
         return nullptr;
-    PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
+    const auto description = WORKSPACE ? getDefaultImageDescription() : PMONITOR->workBufferImageDescription();
+    PFRAMEBUFFER->setImageDescription(description);
 
     SRenderOptions options;
     if (WORKSPACE)
-        options.sceneResources = makeShared<CSceneResources>(createFB("workspace snapshot blur"),
-                                                             SSceneBufferDescription{.format = DRM_FORMAT_ARGB8888, .imageDescription = DEFAULT_SRGB_IMAGE_DESCRIPTION});
+        options.sceneResources =
+            makeShared<CSceneResources>(createFB("workspace snapshot blur"), SSceneBufferDescription{.format = DRM_FORMAT_ARGB8888, .imageDescription = description});
 
     if (!beginRender(PMONITOR, fakeDamage, RENDER_MODE_FULL_FAKE, nullptr, PFRAMEBUFFER, true, options))
         return nullptr;
@@ -3367,6 +3378,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
 
     m_context.m_renderingSnapshot    = true;
     m_context.m_renderingCapture     = WORKSPACE;
+    m_context.m_captureTonemap       = WORKSPACE;
     m_context.m_blockSurfaceFeedback = WORKSPACE;
 
     draw(m_context, CClearPassElement::SClearData{CHyprColor(0, 0, 0, 0)});
@@ -3467,12 +3479,13 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(WP<Desktop::View::CPopup> popup, 
 
     if (!PFRAMEBUFFER->alloc(PMONITOR->m_transformedSize.x, PMONITOR->m_transformedSize.y, WORKSPACE ? DRM_FORMAT_ARGB8888 : snapshotFormat(PMONITOR)))
         return nullptr;
-    PFRAMEBUFFER->setImageDescription(WORKSPACE ? DEFAULT_SRGB_IMAGE_DESCRIPTION : PMONITOR->workBufferImageDescription());
+    const auto description = WORKSPACE ? getDefaultImageDescription() : PMONITOR->workBufferImageDescription();
+    PFRAMEBUFFER->setImageDescription(description);
 
     SRenderOptions options;
     if (WORKSPACE)
-        options.sceneResources = makeShared<CSceneResources>(createFB("workspace snapshot blur"),
-                                                             SSceneBufferDescription{.format = DRM_FORMAT_ARGB8888, .imageDescription = DEFAULT_SRGB_IMAGE_DESCRIPTION});
+        options.sceneResources =
+            makeShared<CSceneResources>(createFB("workspace snapshot blur"), SSceneBufferDescription{.format = DRM_FORMAT_ARGB8888, .imageDescription = description});
 
     if (!beginRender(PMONITOR, fakeDamage, RENDER_MODE_FULL_FAKE, nullptr, PFRAMEBUFFER, true, options))
         return nullptr;
@@ -3484,6 +3497,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(WP<Desktop::View::CPopup> popup, 
 
     m_context.m_renderingSnapshot    = true;
     m_context.m_renderingCapture     = WORKSPACE;
+    m_context.m_captureTonemap       = WORKSPACE;
     m_context.m_blockSurfaceFeedback = WORKSPACE;
 
     auto& ctx = m_context;
