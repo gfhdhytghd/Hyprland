@@ -138,7 +138,6 @@ class CSurfaceCommitTest : public ::testing::Test {
         subsurface->m_self    = subsurface;
         child->m_role         = makeShared<CSubsurfaceRole>(subsurface);
         parent->m_subsurfaces.emplace_back(subsurface);
-        request(id, 4); // wl_subsurface.set_sync
         return {
             subsurface,
             id,
@@ -248,6 +247,45 @@ TEST_F(CSurfaceCommitTest, SynchronizedNullBufferUnmapsOnlyOnParentCommit) {
     EXPECT_EQ(unmaps, 1);
     commit(parent);
     EXPECT_EQ(unmaps, 1);
+}
+
+TEST_F(CSurfaceCommitTest, SubsurfaceIsSynchronizedUntilItAndEveryAncestorAreDesynced) {
+    auto root = surface(), parent = surface(), child = surface();
+    auto [parentSub, parentID] = subsurface(parent, root);
+    auto [childSub, childID]   = subsurface(child, parent);
+    EXPECT_TRUE(parentSub->synchronized());
+    EXPECT_TRUE(childSub->synchronized());
+
+    request(childID, 5); // wl_subsurface.set_desync
+    EXPECT_TRUE(childSub->synchronized());
+
+    request(parentID, 5);
+    EXPECT_FALSE(parentSub->synchronized());
+    EXPECT_FALSE(childSub->synchronized());
+
+    request(parentID, 4); // wl_subsurface.set_sync
+    EXPECT_TRUE(childSub->synchronized());
+}
+
+TEST_F(CSurfaceCommitTest, DesyncedSubsurfaceOfSynchronizedParentWaitsForRootCommit) {
+    auto root = surface(), parent = surface(), child = surface();
+    auto [parentSub, parentID] = subsurface(parent, root);
+    auto [childSub, childID]   = subsurface(child, parent);
+    request(childID, 5); // wl_subsurface.set_desync
+
+    int  commits  = 0;
+    auto listener = child->m_events.commit.listen([&] { ++commits; });
+    attach(child, buffer());
+    EXPECT_EQ(commits, 0);
+    EXPECT_FALSE(child->m_mapped);
+
+    attach(root, buffer());
+    EXPECT_EQ(commits, 1);
+    EXPECT_TRUE(child->m_mapped);
+
+    request(parentID, 5);
+    attach(child, buffer());
+    EXPECT_EQ(commits, 2);
 }
 
 TEST_F(CSurfaceCommitTest, SeatGrabOnlyIncludesDescendantsOfItsRootsWhenRequested) {
