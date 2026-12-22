@@ -8,7 +8,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import sys
+import time
 
 ROOT = Path('/home/wilf/.local/share/hyprland-maintenance')
 STATE = Path('/home/wilf/.local/state/hyprland-maintenance')
@@ -24,6 +28,23 @@ MODE = '-'
 FEISHU_USER = 'ou_3db23cf05c03b4942c355797cc88e8f9'
 REPORT = {'done': [], 'attention': []}
 REPORT_NAME = 'Hyprland fork 运维'
+NETWORK_RETRY_DELAYS = (60, 60, 60, 600)
+TRANSIENT_NETWORK_ERROR = re.compile(
+    r'Could not resolve host|Temporary failure in name resolution|Failed to connect|'
+    r'Connection timed out|Connection refused|Connection reset|Operation timed out|timed out|'
+    r'\b(?:SSL|TLS|gnutls)(?:\b|_)|RPC failed|early EOF|unexpected disconnect|'
+    r'The remote end hung up unexpectedly|'
+    r'\b(?:HTTP(?:/[\d.]+)?[ :]+|returned error:\s*)(?:500|502|503|504)\b|'
+    r'error connecting to api\.github\.com|dial tcp|i/o timeout|no such host|\bEOF\b',
+    re.IGNORECASE,
+)
+NON_RETRYABLE_ERROR = re.compile(
+    r'^usage:|\b(?:HTTP(?:/[\d.]+)?[ :]+|returned error:\s*)4\d\d\b|'
+    r'Authentication failed|Bad credentials|authentication required|gh auth login|'
+    r'repository not found|non-fast-forward|\[rejected\]|'
+    r'SSL certificate problem|certificate verif(?:y|ication) failed',
+    re.IGNORECASE | re.MULTILINE,
+)
 RUN_STAMP = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
 # Appended to every agent task: the receipt feeds the Feishu report, so it must be written for the user.
 RECEIPT_RULES = '''The receipt summary must be Chinese, user-facing, at most 300 characters, and describe actions and evidence.
@@ -127,10 +148,37 @@ def run(*args, cwd=None):
     return subprocess.check_output(args, cwd=cwd, text=True, stderr=None).strip()
 
 
+def run_net(*args, cwd=None, check=True, stdout=subprocess.PIPE, clone_target=None):
+    """Run a network command, retrying transient failures in place."""
+    clean_clone = clone_target is not None and not clone_target.exists()
+    for attempt, delay in enumerate((*NETWORK_RETRY_DELAYS, None), 1):
+        result = subprocess.run(args, cwd=cwd, stdout=stdout, stderr=subprocess.PIPE, text=True)
+        if result.stderr:
+            print(result.stderr.rstrip('\n'), file=sys.stderr, flush=True)
+        if result.returncode == 0:
+            return result
+
+        transient = TRANSIENT_NETWORK_ERROR.search(result.stderr)
+        if not transient and args[0] == 'gh' and result.stdout:
+            transient = (TRANSIENT_NETWORK_ERROR.search(result.stdout)
+                         and not NON_RETRYABLE_ERROR.search(result.stdout))
+        if delay is None or not transient or NON_RETRYABLE_ERROR.search(result.stderr):
+            if check:
+                result.check_returncode()
+            return result
+
+        if clean_clone and clone_target.is_dir():
+            shutil.rmtree(clone_target)
+        first_line = (result.stderr.strip() or f'exit {result.returncode}').splitlines()[0]
+        print(f'network retry {attempt}/{len(NETWORK_RETRY_DELAYS)} in {delay}s: {" ".join(args)}: {first_line}',
+              file=sys.stderr, flush=True)
+        time.sleep(delay)
+
+
 def api(endpoint, *options):
     command = ('gh', 'api', *options, endpoint)
     try:
-        output = run(*command)
+        output = run_net(*command).stdout.strip()
     except subprocess.CalledProcessError as error:
         raise Transient(f'{" ".join(command)}: {error}') from error
     return json.loads(output) if output else None
@@ -183,8 +231,8 @@ def workspace(label, slug=REPO, upstream=UPSTREAM, branch='main', reference=LOCA
     target = STATE / 'runs' / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + label)
     target.mkdir(parents=True)
     repo = target / 'repo'
-    run('git', 'clone', '--reference-if-able', str(reference),
-        '--dissociate', '--single-branch', '--branch', branch, f'https://github.com/{slug}.git', str(repo))
+    run_net('git', 'clone', '--reference-if-able', str(reference), '--dissociate', '--single-branch',
+            '--branch', branch, f'https://github.com/{slug}.git', str(repo), clone_target=repo)
     run('git', 'remote', 'add', 'upstream', upstream, cwd=repo)
     run('git', 'config', 'user.name', 'gfhdhytghd', cwd=repo)
     run('git', 'config', 'user.email', '3391146750@qq.com', cwd=repo)
@@ -234,7 +282,7 @@ def update_local(remote_main, local_repo=LOCAL, slug=REPO, branch='main'):
                         if run('git', 'remote', 'get-url', name, cwd=local_repo).rstrip('/').removesuffix('.git').endswith(slug)), None)
     if not remote_name:
         return f'no remote for {slug} in {local_repo}'
-    run('git', 'fetch', '--quiet', remote_name, branch, cwd=local_repo)
+    run_net('git', 'fetch', '--quiet', remote_name, branch, cwd=local_repo)
     local = run('git', 'rev-parse', f'refs/heads/{branch}', cwd=local_repo)
     if local == remote_main:
         return f'local {branch} already up to date'
@@ -255,20 +303,20 @@ def update_local(remote_main, local_repo=LOCAL, slug=REPO, branch='main'):
 
 
 def head(url, ref):
-    return run('git', 'ls-remote', url, ref).split()[0]
+    return run_net('git', 'ls-remote', url, ref).stdout.split()[0]
 
 
 def mirror_tags(repo):
     """Push upstream tags the fork lacks (release version tags); never moves a tag the fork already has."""
-    run('git', 'fetch', '--quiet', '--no-tags', 'upstream', '+refs/tags/*:refs/tags/*', cwd=repo)
-    theirs = {line.split()[1] for line in run('git', 'ls-remote', '--tags', 'upstream', cwd=repo).splitlines()
-              if not line.endswith('^{}')}
-    ours = {line.split()[1] for line in run('git', 'ls-remote', '--tags', 'origin', cwd=repo).splitlines()
-            if not line.endswith('^{}')}
+    run_net('git', 'fetch', '--quiet', '--no-tags', 'upstream', '+refs/tags/*:refs/tags/*', cwd=repo)
+    upstream = run_net('git', 'ls-remote', '--tags', 'upstream', cwd=repo).stdout.strip()
+    theirs = {line.split()[1] for line in upstream.splitlines() if not line.endswith('^{}')}
+    origin = run_net('git', 'ls-remote', '--tags', 'origin', cwd=repo).stdout.strip()
+    ours = {line.split()[1] for line in origin.splitlines() if not line.endswith('^{}')}
     missing = sorted(theirs - ours)
     if not missing:
         return
-    result = subprocess.run(['git', 'push', '--quiet', 'origin', *missing], cwd=repo)
+    result = run_net('git', 'push', '--quiet', 'origin', *missing, cwd=repo, check=False, stdout=None)
     log(f"{repo}: mirrored tags {', '.join(tag.removeprefix('refs/tags/') for tag in missing)}"
         + ('' if result.returncode == 0 else ' (push failed)'))
 
@@ -281,9 +329,10 @@ def sync_aquamarine(check):
     if check:
         return fork
     target, repo = workspace('aq-sync', AQ_REPO, AQ_UPSTREAM, 'master', AQ_LOCAL)
-    run('git', 'fetch', 'upstream', 'main', cwd=repo)
+    run_net('git', 'fetch', 'upstream', 'main', cwd=repo)
     # Keep the fork's main branch a plain mirror of upstream; a non fast-forward push just fails and is logged.
-    if subprocess.run(['git', 'push', 'origin', f'{upstream}:refs/heads/main'], cwd=repo).returncode != 0:
+    result = run_net('git', 'push', 'origin', f'{upstream}:refs/heads/main', cwd=repo, check=False, stdout=None)
+    if result.returncode != 0:
         log('aquamarine: could not fast-forward fork main to upstream main')
     mirror_tags(repo)
     if subprocess.run(['git', 'merge-base', '--is-ancestor', upstream, 'HEAD'], cwd=repo).returncode == 0:
@@ -304,8 +353,8 @@ the Hyprland sync step updates its flake.lock afterwards.
 After successful push, write {target}/receipt.json with {{"status":"completed","summary":"..."}}.
 Otherwise write {{"status":"blocked","reason":"...","summary":"..."}} for retry.
 {RECEIPT_RULES}''')
-    remote = run('git', 'ls-remote', 'origin', 'refs/heads/master', cwd=repo).split()[0]
-    run('git', 'fetch', 'origin', 'master', cwd=repo)
+    remote = run_net('git', 'ls-remote', 'origin', 'refs/heads/master', cwd=repo).stdout.split()[0]
+    run_net('git', 'fetch', 'origin', 'master', cwd=repo)
     run('git', 'merge-base', '--is-ancestor', upstream, remote, cwd=repo)
     try:
         local = update_local(remote, AQ_LOCAL, AQ_REPO, 'master')
@@ -342,7 +391,7 @@ def sync(check):
     if check:
         return
     target, repo = workspace('sync')
-    run('git', 'fetch', 'upstream', 'main', cwd=repo)
+    run_net('git', 'fetch', 'upstream', 'main', cwd=repo)
     mirror_tags(repo)
     pinned = pinned_aquamarine(repo)
     stale_pin = pinned != aq_master
@@ -370,8 +419,8 @@ After the push, the automation itself fast-forwards the user's local checkout; d
 After successful push, write {target}/receipt.json with {{"status":"completed","summary":"..."}}.
 Otherwise write {{"status":"blocked","reason":"...","summary":"..."}} for retry.
 {RECEIPT_RULES}''')
-    remote = run('git', 'ls-remote', 'origin', 'refs/heads/main', cwd=repo).split()[0]
-    run('git', 'fetch', 'origin', 'main', cwd=repo)
+    remote = run_net('git', 'ls-remote', 'origin', 'refs/heads/main', cwd=repo).stdout.split()[0]
+    run_net('git', 'fetch', 'origin', 'main', cwd=repo)
     run('git', 'merge-base', '--is-ancestor', upstream, remote, cwd=repo)
     try:
         local = update_local(remote)
