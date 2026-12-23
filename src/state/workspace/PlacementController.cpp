@@ -21,9 +21,9 @@
 #include "../../pointer/PointerManager.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../animation/WorkspaceAnimationController.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../workspace/RegularWorkspace.hpp"
 #include "../../workspace/query/Query.hpp"
+#include "../../output/Damage.hpp"
 
 #include <ranges>
 
@@ -206,8 +206,8 @@ void CPlacementController::swapActiveWorkspaces(PHLMONITOR pMonitorA, PHLMONITOR
     Layout::mgr()->recalculateMonitor(pMonitorA);
     Layout::mgr()->recalculateMonitor(pMonitorB);
 
-    Render::renderer()->damageMonitor(pMonitorB);
-    Render::renderer()->damageMonitor(pMonitorA);
+    Monitor::Damage::monitor(pMonitorB);
+    Monitor::Damage::monitor(pMonitorA);
 
     Animation::Workspace::setFullscreenFadeAnimation(
         PWORKSPACEB, Fullscreen::controller()->hasFullscreen(PWORKSPACEB) ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
@@ -358,7 +358,7 @@ void CPlacementController::moveWorkspaceToMonitor(PHLWORKSPACE pWorkspace, PHLMO
         pWorkspace->m_events.activeChanged.emit();
 
         Layout::mgr()->recalculateMonitor(pMonitor);
-        Render::renderer()->damageMonitor(pMonitor);
+        Monitor::Damage::monitor(pMonitor);
 
         Animation::Workspace::startAnimation(pWorkspace, Animation::Workspace::ANIMATION_TYPE_IN, true, true);
         pWorkspace->setVisible(true);

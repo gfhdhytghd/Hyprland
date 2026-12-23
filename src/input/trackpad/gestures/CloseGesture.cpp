@@ -1,7 +1,6 @@
 #include "CloseGesture.hpp"
 #include "../../../desktop/view/window/WindowPresentation.hpp"
 
-#include "../../../render/Renderer.hpp"
 #include "../../../eventLoop/EventLoopManager.hpp"
 #include "../../../eventLoop/EventLoopTimer.hpp"
 #include "../../../config/ConfigValue.hpp"
@@ -9,6 +8,7 @@
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../layout/target/Target.hpp"
 #include "../../../desktop/view/window/Window.hpp"
+#include "../../../output/Damage.hpp"
 
 #include <cmath>
 
@@ -60,7 +60,7 @@ void CCloseTrackpadGesture::update(const ITrackpadGesture::STrackpadGestureUpdat
     if (!m_window)
         return;
 
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 
     m_lastDelta += distance(e);
 
@@ -72,7 +72,7 @@ void CCloseTrackpadGesture::update(const ITrackpadGesture::STrackpadGestureUpdat
 
     Render::decorationPositioner()->onWindowUpdate(m_window.lock());
 
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 }
 
 void CCloseTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {
@@ -85,7 +85,7 @@ void CCloseTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) 
 
     if (COMPLETION < 0.2F) {
         // revert the animation
-        Render::renderer()->damageWindow(m_window.lock());
+        Monitor::Damage::window(m_window.lock());
 
         // FIXME: this shouldn't be needed but it is because style is decided by the fuckin anim from this
         m_window->positionAnimation()->setConfig(Config::animationTree()->getAnimationPropertyConfig("windowsMove"));

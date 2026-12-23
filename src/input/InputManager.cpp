@@ -7,10 +7,11 @@
 #include <ranges>
 #include <algorithm>
 #include "../config/ConfigValue.hpp"
-#include "../config/shared/actions/ConfigActions.hpp"
+#include "../actions/Actions.hpp"
 #include "../config/ConfigManager.hpp"
 
 #include "../desktop/view/WLSurface.hpp"
+#include "../desktop/view/LayerSurface.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/state/WindowState.hpp"
 #include "../protocols/CursorShape.hpp"
@@ -55,10 +56,13 @@
 
 #include "../event/EventBus.hpp"
 
-#include "../render/Renderer.hpp"
+#include "../render/decorations/DecorationPositioner.hpp"
 #include "trackpad/TrackpadGestures.hpp"
 #include "../pointer/cursor/CursorShapeOverrideController.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "../output/Damage.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
+#include "DeviceConfig.hpp"
 
 #include <aquamarine/input/Input.hpp>
 #include <hyprutils/string/VarList.hpp>
@@ -91,7 +95,7 @@ CInputManager::CInputManager() {
         if (!cursorImageUnlocked())
             return;
 
-        Render::renderer()->setCursorFromName(m_cursorSurfaceInfo.name);
+        Pointer::Cursor::visibility()->requestFromName(m_cursorSurfaceInfo.name);
     });
 
     m_listeners.newIdleInhibitor = PROTO::idleInhibit->m_events.newIdleInhibitor.listen([this](const auto& data) { newIdleInhibitor(data); });
@@ -116,7 +120,7 @@ CInputManager::CInputManager() {
         }
 
         m_cursorImageOverridden = true;
-        Render::renderer()->setCursorFromName(shape);
+        Pointer::Cursor::visibility()->requestFromName(shape);
     });
 
     m_cursorSurfaceInfo.wlSurface = Desktop::View::CWLSurface::create();
@@ -339,9 +343,9 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
     const auto CURSOR_MONITOR_REF         = CURSOR_MONITOR ? CURSOR_MONITOR->m_self.lock() : nullptr;
 
     if (CURSOR_MONITOR && CURSOR_MONITOR->m_cursorZoom->value() != 1.f)
-        Render::renderer()->damageMonitor(CURSOR_MONITOR);
+        Monitor::Damage::monitor(CURSOR_MONITOR);
 
-    if (CURSOR_MONITOR && !CURSOR_MONITOR->m_solitaryClient.lock() && Render::renderer()->shouldRenderCursor() && Pointer::mgr()->softwareLockedFor(CURSOR_MONITOR_REF) &&
+    if (CURSOR_MONITOR && !CURSOR_MONITOR->m_solitaryClient.lock() && Pointer::Cursor::visibility()->shouldRender() && Pointer::mgr()->softwareLockedFor(CURSOR_MONITOR_REF) &&
         !SKIP_CURSOR_FRAME_SCHEDULE)
         CURSOR_MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_CURSOR_MOVE);
 
@@ -613,7 +617,7 @@ void CInputManager::mouseMoveUnified(uint32_t time, bool refocus, bool mouse, st
 
     if (!foundSurface) {
         if (!m_emptyFocusCursorSet) {
-            Render::renderer()->setCursorFromName("left_ptr");
+            Pointer::Cursor::visibility()->requestFromName("left_ptr");
             m_emptyFocusCursorSet = true;
         }
 
@@ -820,7 +824,7 @@ void CInputManager::processMouseRequest(const Seat::CSeatManager::SSetCursorEven
     if (!cursorImageUnlocked())
         return;
 
-    Render::renderer()->setCursorSurface(m_cursorSurfaceInfo.wlSurface, event.hotspot.x, event.hotspot.y);
+    Pointer::Cursor::visibility()->requestSurface(m_cursorSurfaceInfo.wlSurface, event.hotspot.x, event.hotspot.y);
 }
 
 void CInputManager::restoreCursorIcon() {
@@ -842,22 +846,22 @@ void CInputManager::restoreCursorIconFor(PHLWINDOW window, const Vector2D& coord
 
     // the app doesn't own the cursor over decorations
     if (VECNOTINRECT(coords, BOX.x, BOX.y, BOX.x + BOX.width, BOX.y + BOX.height))
-        Render::renderer()->setCursorFromName("left_ptr");
+        Pointer::Cursor::visibility()->requestFromName("left_ptr");
     else
         restoreCursorIconToApp();
 }
 
 void CInputManager::restoreCursorIconToApp() {
     if (m_cursorSurfaceInfo.hidden) {
-        Render::renderer()->setCursorSurface(nullptr, 0, 0);
+        Pointer::Cursor::visibility()->requestSurface(nullptr, 0, 0);
         return;
     }
 
     if (m_cursorSurfaceInfo.name.empty()) {
         if (m_cursorSurfaceInfo.wlSurface->exists())
-            Render::renderer()->setCursorSurface(m_cursorSurfaceInfo.wlSurface, m_cursorSurfaceInfo.vHotspot.x, m_cursorSurfaceInfo.vHotspot.y);
+            Pointer::Cursor::visibility()->requestSurface(m_cursorSurfaceInfo.wlSurface, m_cursorSurfaceInfo.vHotspot.x, m_cursorSurfaceInfo.vHotspot.y);
     } else
-        Render::renderer()->setCursorFromName(m_cursorSurfaceInfo.name);
+        Pointer::Cursor::visibility()->requestFromName(m_cursorSurfaceInfo.name);
 }
 
 bool CInputManager::cursorImageUnlocked() {
@@ -873,7 +877,7 @@ void CInputManager::setClickMode(eClickBehaviorMode mode) {
         case CLICKMODE_DEFAULT:
             LOG(Log::DEBUG, "SetClickMode: DEFAULT");
             m_clickBehavior = CLICKMODE_DEFAULT;
-            Render::renderer()->setCursorFromName("left_ptr", true);
+            Pointer::Cursor::visibility()->requestFromName("left_ptr", true);
             break;
 
         case CLICKMODE_KILL:
@@ -1216,7 +1220,7 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
             PROTO::idle->onActivity();
 
         if (PKEEB->m_enabled && *PDPMS && !Core::compositor()->m_dpmsStateOn) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+            Actions::dpms(Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     keeb->m_keyboardEvents.modifiers.listenStatic([this, keeb = keeb.get()] {
@@ -1228,7 +1232,7 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
             PROTO::idle->onActivity();
 
         if (PKEEB->m_enabled && *PDPMS && !Core::compositor()->m_dpmsStateOn) // NOLINTNEXTLINE
-            Config::Actions::dpms(Config::Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
+            Actions::dpms(Actions::TOGGLE_ACTION_ENABLE, std::nullopt);
     });
 
     keeb->m_keyboardEvents.keymap.listenStatic([keeb = keeb.get()] {
@@ -1246,7 +1250,7 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
 
     disableAllKeyboards(false);
 
-    applyConfigToKeyboard(keeb);
+    DeviceConfig::applyKeyboard(keeb);
 
     Seat::mgr()->setKeyboard(keeb);
 
@@ -1259,94 +1263,9 @@ void CInputManager::setupKeyboard(SP<IKeyboard> keeb) {
 
 void CInputManager::setKeyboardLayout() {
     for (auto const& k : m_keyboards)
-        applyConfigToKeyboard(k);
+        DeviceConfig::applyKeyboard(k);
 
     Keybinds::mgr()->updateXKBTranslationState();
-}
-
-void CInputManager::applyConfigToKeyboard(SP<IKeyboard> pKeyboard) {
-    auto       devname = pKeyboard->m_hlName;
-
-    const auto HASCONFIG = Config::mgr()->deviceConfigExists(devname);
-
-    LOG(Log::DEBUG, "ApplyConfigToKeyboard for \"{}\", hasconfig: {}", devname, sc<int>(HASCONFIG));
-
-    const auto REPEATRATE  = Config::mgr()->getDeviceInt(devname, "repeat_rate", "input:repeat_rate");
-    const auto REPEATDELAY = Config::mgr()->getDeviceInt(devname, "repeat_delay", "input:repeat_delay");
-
-    const auto NUMLOCKON         = Config::mgr()->getDeviceInt(devname, "numlock_by_default", "input:numlock_by_default");
-    const auto RESOLVEBINDSBYSYM = Config::mgr()->getDeviceInt(devname, "resolve_binds_by_sym", "input:resolve_binds_by_sym");
-
-    const auto FILEPATH = Config::mgr()->getDeviceString(devname, "kb_file", "input:kb_file");
-    const auto RULES    = Config::mgr()->getDeviceString(devname, "kb_rules", "input:kb_rules");
-    const auto MODEL    = Config::mgr()->getDeviceString(devname, "kb_model", "input:kb_model");
-    const auto LAYOUT   = Config::mgr()->getDeviceString(devname, "kb_layout", "input:kb_layout");
-    const auto VARIANT  = Config::mgr()->getDeviceString(devname, "kb_variant", "input:kb_variant");
-    const auto OPTIONS  = Config::mgr()->getDeviceString(devname, "kb_options", "input:kb_options");
-
-    const auto ENABLED    = HASCONFIG && Config::mgr()->deviceConfigExplicitlySet(devname, "enabled") ? Config::mgr()->getDeviceInt(devname, "enabled") : true;
-    const auto ALLOWBINDS = HASCONFIG && Config::mgr()->deviceConfigExplicitlySet(devname, "keybinds") ? Config::mgr()->getDeviceInt(devname, "keybinds") : true;
-
-    pKeyboard->m_deviceTags.clear();
-    for (const auto& tagString : CVarList2(Config::mgr()->getDeviceString(devname, "tags"))) {
-        pKeyboard->m_deviceTags.emplace(std::string_view(tagString));
-    }
-
-    pKeyboard->m_enabled           = ENABLED;
-    pKeyboard->m_resolveBindsBySym = RESOLVEBINDSBYSYM;
-    pKeyboard->m_allowBinds        = ALLOWBINDS;
-
-    const auto PERM = Permissions::mgr()->clientPermissionModeWithString(-1, pKeyboard->m_hlName, PERMISSION_TYPE_KEYBOARD);
-
-    if (PERM == PERMISSION_RULE_ALLOW_MODE_PENDING) {
-
-        // disallow while pending
-        pKeyboard->m_allowed = false;
-
-        const auto PROMISE = Permissions::mgr()->promiseFor(-1, pKeyboard->m_hlName, PERMISSION_TYPE_KEYBOARD);
-        if (!PROMISE)
-            LOG(Log::ERR, "BUG THIS: No promise for client permission for keyboard");
-        else {
-            PROMISE->then([k = WP<IKeyboard>{pKeyboard}](SP<CPromiseResult<eDynamicPermissionAllowMode>> r) {
-                if (r->hasError()) {
-                    LOG(Log::ERR, "BUG THIS: No permission returned for keyboard");
-                    return;
-                }
-
-                if (!k)
-                    return;
-
-                k->m_allowed = r->result() == PERMISSION_RULE_ALLOW_MODE_ALLOW;
-            });
-        }
-    } else
-        pKeyboard->m_allowed = PERM == PERMISSION_RULE_ALLOW_MODE_ALLOW;
-
-    try {
-        if (NUMLOCKON == pKeyboard->m_numlockOn && REPEATDELAY == pKeyboard->m_repeatDelay && REPEATRATE == pKeyboard->m_repeatRate && RULES == pKeyboard->m_currentRules.rules &&
-            MODEL == pKeyboard->m_currentRules.model && LAYOUT == pKeyboard->m_currentRules.layout && VARIANT == pKeyboard->m_currentRules.variant &&
-            OPTIONS == pKeyboard->m_currentRules.options && FILEPATH == pKeyboard->m_xkbFilePath) {
-            LOG(Log::DEBUG, "Not applying config to keyboard, it did not change.");
-            return;
-        }
-    } catch (std::exception& e) {
-        // can be libc errors for null std::string
-        // we can ignore those and just apply
-    }
-
-    pKeyboard->m_repeatRate  = std::max(0, REPEATRATE);
-    pKeyboard->m_repeatDelay = std::max(0, REPEATDELAY);
-    pKeyboard->m_numlockOn   = NUMLOCKON;
-    pKeyboard->m_xkbFilePath = FILEPATH;
-    pKeyboard->setKeymap(IKeyboard::SStringRuleNames{LAYOUT, MODEL, VARIANT, OPTIONS, RULES});
-
-    const auto LAYOUTSTR = pKeyboard->getActiveLayout();
-
-    IPC::Socket2::sock()->postEvent({"activelayout", std::format("{},{}", pKeyboard->m_hlName, LAYOUTSTR)});
-    Event::bus()->m_events.input.keyboard.layout.emit(pKeyboard, LAYOUTSTR);
-
-    LOG(Log::DEBUG, "Set the keyboard layout to {} and variant to {} for keyboard \"{}\"", pKeyboard->m_currentRules.layout, pKeyboard->m_currentRules.variant,
-        pKeyboard->m_hlName);
 }
 
 void CInputManager::newVirtualMouse(SP<CVirtualPointerV1Resource> mouse) {
@@ -1384,7 +1303,7 @@ void CInputManager::setupMouse(SP<IPointer> mauz) {
             sc<int>(libinput_device_config_accel_get_default_profile(LIBINPUTDEV)));
     }
 
-    Pointer::mgr()->attachPointer(mauz);
+    m_deviceEventRouter.attachPointer(mauz);
 
     mauz->m_connected = true;
 
@@ -1399,182 +1318,18 @@ void CInputManager::setupMouse(SP<IPointer> mauz) {
 
 void CInputManager::setPointerConfigs() {
     for (auto const& m : m_pointers) {
-        auto       devname = m->m_hlName;
-
-        const auto HASCONFIG = Config::mgr()->deviceConfigExists(devname);
-
-        m->m_deviceTags.clear();
-        if (HASCONFIG) {
-            const auto ENABLED = HASCONFIG && Config::mgr()->deviceConfigExplicitlySet(devname, "enabled") ? Config::mgr()->getDeviceInt(devname, "enabled") : true;
+        if (Config::mgr()->deviceConfigExists(m->m_hlName)) {
+            const auto ENABLED = DeviceConfig::deviceEnabled(m->m_hlName);
             if (ENABLED && !m->m_connected) {
-                Pointer::mgr()->attachPointer(m);
+                m_deviceEventRouter.attachPointer(m);
                 m->m_connected = true;
             } else if (!ENABLED && m->m_connected) {
-                Pointer::mgr()->detachPointer(m);
+                m_deviceEventRouter.detachPointer(m);
                 m->m_connected = false;
             }
-
-            if (m->aq() && m->aq()->getLibinputHandle()) {
-                const auto LIBINPUTDEV = m->aq()->getLibinputHandle();
-                const auto mode        = ENABLED ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED;
-                if (libinput_device_config_send_events_get_mode(LIBINPUTDEV) != mode)
-                    libinput_device_config_send_events_set_mode(LIBINPUTDEV, mode);
-            }
-
-            for (const auto tagString : CVarList2(Config::mgr()->getDeviceString(devname, "tags"))) {
-                m->m_deviceTags.emplace(std::string_view(tagString));
-            }
         }
 
-        if (Config::mgr()->deviceConfigExplicitlySet(devname, "scroll_factor"))
-            m->m_scrollFactor = std::clamp(Config::mgr()->getDeviceFloat(devname, "scroll_factor", "input:scroll_factor"), 0.F, 100.F);
-        else
-            m->m_scrollFactor = std::nullopt;
-
-        if (m->aq() && m->aq()->getLibinputHandle()) {
-            const auto LIBINPUTDEV = m->aq()->getLibinputHandle();
-
-            double     touchw = 0, touchh = 0;
-            const auto ISTOUCHPAD = libinput_device_has_capability(LIBINPUTDEV, LIBINPUT_DEVICE_CAP_POINTER) &&
-                libinput_device_get_size(LIBINPUTDEV, &touchw, &touchh) == 0; // pointer with size is a touchpad
-
-            if (Config::mgr()->getDeviceInt(devname, "clickfinger_behavior", "input:touchpad:clickfinger_behavior") == 0) // toggle software buttons or clickfinger
-                libinput_device_config_click_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS);
-            else
-                libinput_device_config_click_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER);
-
-            if (Config::mgr()->getDeviceInt(devname, "left_handed", "input:left_handed") == 0)
-                libinput_device_config_left_handed_set(LIBINPUTDEV, 0);
-            else
-                libinput_device_config_left_handed_set(LIBINPUTDEV, 1);
-
-            if (libinput_device_config_middle_emulation_is_available(LIBINPUTDEV)) { // middleclick on r+l mouse button pressed
-                if (Config::mgr()->getDeviceInt(devname, "middle_button_emulation", "input:touchpad:middle_button_emulation") == 1)
-                    libinput_device_config_middle_emulation_set_enabled(LIBINPUTDEV, LIBINPUT_CONFIG_MIDDLE_EMULATION_ENABLED);
-                else
-                    libinput_device_config_middle_emulation_set_enabled(LIBINPUTDEV, LIBINPUT_CONFIG_MIDDLE_EMULATION_DISABLED);
-
-                const auto TAP_MAP = Config::mgr()->getDeviceString(devname, "tap_button_map", "input:touchpad:tap_button_map");
-                if (TAP_MAP.empty() || TAP_MAP == "lrm")
-                    libinput_device_config_tap_set_button_map(LIBINPUTDEV, LIBINPUT_CONFIG_TAP_MAP_LRM);
-                else if (TAP_MAP == "lmr")
-                    libinput_device_config_tap_set_button_map(LIBINPUTDEV, LIBINPUT_CONFIG_TAP_MAP_LMR);
-                else
-                    LOG(Log::WARN, "Tap button mapping unknown");
-            }
-
-            const auto SCROLLMETHOD = Config::mgr()->getDeviceString(devname, "scroll_method", "input:scroll_method");
-            if (SCROLLMETHOD.empty()) {
-                libinput_device_config_scroll_set_method(LIBINPUTDEV, libinput_device_config_scroll_get_default_method(LIBINPUTDEV));
-            } else if (SCROLLMETHOD == "no_scroll") {
-                libinput_device_config_scroll_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_SCROLL_NO_SCROLL);
-            } else if (SCROLLMETHOD == "2fg") {
-                libinput_device_config_scroll_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_SCROLL_2FG);
-            } else if (SCROLLMETHOD == "edge") {
-                libinput_device_config_scroll_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_SCROLL_EDGE);
-            } else if (SCROLLMETHOD == "on_button_down") {
-                libinput_device_config_scroll_set_method(LIBINPUTDEV, LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN);
-            } else {
-                LOG(Log::WARN, "Scroll method unknown");
-            }
-
-            if (Config::mgr()->getDeviceInt(devname, "tap-and-drag", "input:touchpad:tap-and-drag") == 0)
-                libinput_device_config_tap_set_drag_enabled(LIBINPUTDEV, LIBINPUT_CONFIG_DRAG_DISABLED);
-            else
-                libinput_device_config_tap_set_drag_enabled(LIBINPUTDEV, LIBINPUT_CONFIG_DRAG_ENABLED);
-
-            const auto TAP_DRAG_LOCK = Config::mgr()->getDeviceInt(devname, "drag_lock", "input:touchpad:drag_lock");
-            if (TAP_DRAG_LOCK >= 0 && TAP_DRAG_LOCK <= 2) {
-                libinput_device_config_tap_set_drag_lock_enabled(LIBINPUTDEV, sc<libinput_config_drag_lock_state>(TAP_DRAG_LOCK));
-            }
-
-            if (libinput_device_config_tap_get_finger_count(LIBINPUTDEV)) // this is for tapping (like on a laptop)
-                libinput_device_config_tap_set_enabled(LIBINPUTDEV,
-                                                       Config::mgr()->getDeviceInt(devname, "tap-to-click", "input:touchpad:tap-to-click") == 1 ? LIBINPUT_CONFIG_TAP_ENABLED :
-                                                                                                                                                  LIBINPUT_CONFIG_TAP_DISABLED);
-
-            if (libinput_device_config_scroll_has_natural_scroll(LIBINPUTDEV)) {
-
-                if (ISTOUCHPAD)
-                    libinput_device_config_scroll_set_natural_scroll_enabled(LIBINPUTDEV, Config::mgr()->getDeviceInt(devname, "natural_scroll", "input:touchpad:natural_scroll"));
-                else
-                    libinput_device_config_scroll_set_natural_scroll_enabled(LIBINPUTDEV, Config::mgr()->getDeviceInt(devname, "natural_scroll", "input:natural_scroll"));
-            }
-
-            if (libinput_device_config_3fg_drag_get_finger_count(LIBINPUTDEV) >= 3) {
-                const auto DRAG_3FG_STATE = sc<libinput_config_3fg_drag_state>(Config::mgr()->getDeviceInt(devname, "drag_3fg", "input:touchpad:drag_3fg"));
-                libinput_device_config_3fg_drag_set_enabled(LIBINPUTDEV, DRAG_3FG_STATE);
-            }
-
-            if (libinput_device_config_dwt_is_available(LIBINPUTDEV)) {
-                const auto DWT = sc<enum libinput_config_dwt_state>(Config::mgr()->getDeviceInt(devname, "disable_while_typing", "input:touchpad:disable_while_typing") != 0);
-                libinput_device_config_dwt_set_enabled(LIBINPUTDEV, DWT);
-            }
-
-            const auto LIBINPUTSENS = std::clamp(Config::mgr()->getDeviceFloat(devname, "sensitivity", "input:sensitivity"), -1.f, 1.f);
-            libinput_device_config_accel_set_speed(LIBINPUTDEV, LIBINPUTSENS);
-
-            if (libinput_device_config_rotation_is_available(LIBINPUTDEV)) {
-                const auto ROTATION = std::clamp(Config::mgr()->getDeviceInt(devname, "rotation", "input:rotation"), 0, 359);
-                libinput_device_config_rotation_set_angle(LIBINPUTDEV, ROTATION);
-            }
-
-            m->m_flipX = Config::mgr()->getDeviceInt(devname, "flip_x", "input:touchpad:flip_x") != 0;
-            m->m_flipY = Config::mgr()->getDeviceInt(devname, "flip_y", "input:touchpad:flip_y") != 0;
-
-            const auto ACCELPROFILE = Config::mgr()->getDeviceString(devname, "accel_profile", "input:accel_profile");
-            const auto SCROLLPOINTS = Config::mgr()->getDeviceString(devname, "scroll_points", "input:scroll_points");
-
-            if (ACCELPROFILE.empty()) {
-                libinput_device_config_accel_set_profile(LIBINPUTDEV, libinput_device_config_accel_get_default_profile(LIBINPUTDEV));
-            } else if (ACCELPROFILE == "adaptive") {
-                libinput_device_config_accel_set_profile(LIBINPUTDEV, LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE);
-            } else if (ACCELPROFILE == "flat") {
-                libinput_device_config_accel_set_profile(LIBINPUTDEV, LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT);
-            } else if (ACCELPROFILE.starts_with("custom")) {
-                CVarList accelValues = {ACCELPROFILE, 0, ' '};
-
-                try {
-                    double              accelStep = std::stod(accelValues[1]);
-                    std::vector<double> accelPoints;
-                    for (size_t i = 2; i < accelValues.size(); ++i) {
-                        accelPoints.push_back(std::stod(accelValues[i]));
-                    }
-
-                    const auto CONFIG = libinput_config_accel_create(LIBINPUT_CONFIG_ACCEL_PROFILE_CUSTOM);
-
-                    if (!SCROLLPOINTS.empty()) {
-                        CVarList scrollValues = {SCROLLPOINTS, 0, ' '};
-                        try {
-                            double              scrollStep = std::stod(scrollValues[0]);
-                            std::vector<double> scrollPoints;
-                            for (size_t i = 1; i < scrollValues.size(); ++i) {
-                                scrollPoints.push_back(std::stod(scrollValues[i]));
-                            }
-
-                            libinput_config_accel_set_points(CONFIG, LIBINPUT_ACCEL_TYPE_SCROLL, scrollStep, scrollPoints.size(), scrollPoints.data());
-                        } catch (std::exception& e) { LOG(Log::ERR, "Invalid values in scroll_points"); }
-                    }
-
-                    libinput_config_accel_set_points(CONFIG, LIBINPUT_ACCEL_TYPE_MOTION, accelStep, accelPoints.size(), accelPoints.data());
-                    libinput_device_config_accel_apply(LIBINPUTDEV, CONFIG);
-                    libinput_config_accel_destroy(CONFIG);
-                } catch (std::exception& e) { LOG(Log::ERR, "Invalid values in custom accel profile"); }
-            } else {
-                LOG(Log::WARN, "Unknown acceleration profile, falling back to default");
-            }
-
-            const auto SCROLLBUTTON = Config::mgr()->getDeviceInt(devname, "scroll_button", "input:scroll_button");
-
-            libinput_device_config_scroll_set_button(LIBINPUTDEV, SCROLLBUTTON == 0 ? libinput_device_config_scroll_get_default_button(LIBINPUTDEV) : SCROLLBUTTON);
-
-            const auto SCROLLBUTTONLOCK = Config::mgr()->getDeviceInt(devname, "scroll_button_lock", "input:scroll_button_lock");
-
-            libinput_device_config_scroll_set_button_lock(LIBINPUTDEV,
-                                                          SCROLLBUTTONLOCK == 0 ? LIBINPUT_CONFIG_SCROLL_BUTTON_LOCK_DISABLED : LIBINPUT_CONFIG_SCROLL_BUTTON_LOCK_ENABLED);
-
-            LOG(Log::DEBUG, "Applied config to mouse {}, sens {:.2f}", m->m_hlName, LIBINPUTSENS);
-        }
+        DeviceConfig::applyPointer(m);
     }
 }
 
@@ -1969,6 +1724,10 @@ CPointerConstraintController& CInputManager::pointerConstraints() {
     return m_pointerConstraints;
 }
 
+CDeviceEventRouter& CInputManager::deviceEventRouter() {
+    return m_deviceEventRouter;
+}
+
 bool CInputManager::hasHeldButtons() {
     return !m_currentlyHeldButtons.empty();
 }
@@ -2053,7 +1812,7 @@ void CInputManager::newTouchDevice(SP<Aquamarine::ITouch> pDevice) {
     registerHID(PNEWDEV, PNEWDEV->m_deviceName);
 
     setTouchDeviceConfigs(PNEWDEV);
-    Pointer::mgr()->attachTouch(PNEWDEV);
+    m_deviceEventRouter.attachTouch(PNEWDEV);
 
     PNEWDEV->m_events.destroy.listenStatic([this, dev = PNEWDEV.get()] {
         auto PDEV = dev->m_self.lock();
@@ -2068,125 +1827,25 @@ void CInputManager::newTouchDevice(SP<Aquamarine::ITouch> pDevice) {
 }
 
 void CInputManager::setTouchDeviceConfigs(SP<ITouch> dev) {
-    auto setConfig = [](SP<ITouch> PTOUCHDEV) -> void {
-        if (PTOUCHDEV->aq() && PTOUCHDEV->aq()->getLibinputHandle()) {
-            const auto LIBINPUTDEV = PTOUCHDEV->aq()->getLibinputHandle();
-
-            const auto ENABLED = Config::mgr()->getDeviceInt(PTOUCHDEV->m_hlName, "enabled", "input:touchdevice:enabled");
-            const auto mode    = ENABLED ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED;
-            if (libinput_device_config_send_events_get_mode(LIBINPUTDEV) != mode)
-                libinput_device_config_send_events_set_mode(LIBINPUTDEV, mode);
-
-            if (libinput_device_config_calibration_has_matrix(LIBINPUTDEV)) {
-                LOG(Log::DEBUG, "Setting calibration matrix for device {}", PTOUCHDEV->m_hlName);
-                // default value of transform being -1 means it's unset.
-                const int ROTATION = std::clamp(Config::mgr()->getDeviceInt(PTOUCHDEV->m_hlName, "transform", "input:touchdevice:transform"), -1, 7);
-                if (ROTATION > -1)
-                    libinput_device_config_calibration_set_matrix(LIBINPUTDEV, MATRICES[ROTATION]);
-            }
-
-            auto       output     = Config::mgr()->getDeviceString(PTOUCHDEV->m_hlName, "output", "input:touchdevice:output");
-            bool       bound      = !output.empty() && output != STRVAL_EMPTY;
-            const bool AUTODETECT = output == "[[Auto]]";
-            if (!bound && AUTODETECT) {
-                // FIXME:
-                // const auto DEFAULTOUTPUT = PTOUCHDEV->wlr()->output_name;
-                // if (DEFAULTOUTPUT) {
-                //     output = DEFAULTOUTPUT;
-                //     bound  = true;
-                // }
-            }
-            PTOUCHDEV->m_boundOutput = bound ? output : "";
-            const auto PMONITOR      = bound ? State::monitorState()->query().name(output).run() : nullptr;
-            if (PMONITOR) {
-                LOG(Log::DEBUG, "Binding touch device {} to output {}", PTOUCHDEV->m_hlName, PMONITOR->m_name);
-                // wlr_cursor_map_input_to_output(Core::compositor()->m_sWLRCursor, &PTOUCHDEV->wlr()->base, PMONITOR->output);
-            } else if (bound)
-                LOG(Log::ERR, "Failed to bind touch device {} to output '{}': monitor not found", PTOUCHDEV->m_hlName, output);
-        }
-    };
-
     if (dev) {
-        setConfig(dev);
+        DeviceConfig::applyTouch(dev);
         return;
     }
 
     for (auto const& m : m_touches) {
-        setConfig(m);
+        DeviceConfig::applyTouch(m);
     }
 }
 
 void CInputManager::setTabletConfigs() {
     for (auto const& t : m_tablets) {
-        t->m_enabled = Config::mgr()->getDeviceInt(t->m_hlName, "enabled", "input:tablet:enabled") != 0;
-
-        if (t->aq()->getLibinputHandle()) {
-            const auto NAME        = t->m_hlName;
-            const auto LIBINPUTDEV = t->aq()->getLibinputHandle();
-
-            const auto RELINPUT = Config::mgr()->getDeviceInt(NAME, "relative_input", "input:tablet:relative_input");
-            t->m_relativeInput  = RELINPUT;
-
-            const int ROTATION = std::clamp(Config::mgr()->getDeviceInt(NAME, "transform", "input:tablet:transform"), -1, 7);
-            LOG(Log::DEBUG, "Setting calibration matrix for device {}", NAME);
-            if (ROTATION > -1)
-                libinput_device_config_calibration_set_matrix(LIBINPUTDEV, MATRICES[ROTATION]);
-
-            if (Config::mgr()->getDeviceInt(NAME, "left_handed", "input:tablet:left_handed") == 0)
-                libinput_device_config_left_handed_set(LIBINPUTDEV, 0);
-            else
-                libinput_device_config_left_handed_set(LIBINPUTDEV, 1);
-
-            const auto OUTPUT = Config::mgr()->getDeviceString(NAME, "output", "input:tablet:output");
-            if (OUTPUT != STRVAL_EMPTY) {
-                LOG(Log::DEBUG, "Binding tablet {} to output {}", NAME, OUTPUT);
-                t->m_boundOutput = OUTPUT;
-            } else
-                t->m_boundOutput = "";
-
-            const auto REGION_POS  = Config::mgr()->getDeviceVec(NAME, "region_position", "input:tablet:region_position");
-            const auto REGION_SIZE = Config::mgr()->getDeviceVec(NAME, "region_size", "input:tablet:region_size");
-            t->m_boundBox          = {REGION_POS, REGION_SIZE};
-
-            const auto ABSOLUTE_REGION_POS = Config::mgr()->getDeviceInt(NAME, "absolute_region_position", "input:tablet:absolute_region_position");
-            t->m_absolutePos               = ABSOLUTE_REGION_POS;
-
-            const auto ACTIVE_AREA_SIZE = Config::mgr()->getDeviceVec(NAME, "active_area_size", "input:tablet:active_area_size");
-            const auto ACTIVE_AREA_POS  = Config::mgr()->getDeviceVec(NAME, "active_area_position", "input:tablet:active_area_position");
-            if (ACTIVE_AREA_SIZE.x != 0 || ACTIVE_AREA_SIZE.y != 0) {
-                // Rotations with an odd index (90 and 270 degrees, and their flipped variants) swap the X and Y axes.
-                // Use swapped dimensions when the axes are rotated, otherwise keep the original ones.
-                const Vector2D effectivePhysicalSize = (ROTATION % 2) ? Vector2D{t->aq()->physicalSize.y, t->aq()->physicalSize.x} : t->aq()->physicalSize;
-
-                // Scale the active area coordinates into normalized space (0–1) using the effective dimensions.
-                t->m_activeArea = CBox{ACTIVE_AREA_POS.x / effectivePhysicalSize.x, ACTIVE_AREA_POS.y / effectivePhysicalSize.y,
-                                       (ACTIVE_AREA_POS.x + ACTIVE_AREA_SIZE.x) / effectivePhysicalSize.x, (ACTIVE_AREA_POS.y + ACTIVE_AREA_SIZE.y) / effectivePhysicalSize.y};
-            }
-        }
+        DeviceConfig::applyTablet(t);
     }
 }
 
 void CInputManager::setTabletToolConfigs() {
     for (auto const& t : m_tabletTools) {
-        if (t->aq()->getLibinputTool()) {
-            const auto NAME         = t->m_hlName;
-            const auto LIBINPUTTOOL = t->aq()->getLibinputTool();
-
-            if (Config::mgr()->getDeviceInt(NAME, "eraser_button_mode", "input:tablettool:eraser_button_mode") == 1)
-                libinput_tablet_tool_config_eraser_button_set_mode(LIBINPUTTOOL, LIBINPUT_CONFIG_ERASER_BUTTON_BUTTON);
-            else
-                libinput_tablet_tool_config_eraser_button_set_mode(LIBINPUTTOOL, LIBINPUT_CONFIG_ERASER_BUTTON_DEFAULT);
-
-            const auto ERASER_BUTTON_OVERRIDE = Config::mgr()->getDeviceInt(NAME, "eraser_button_override", "input:tablettool:eraser_button_override");
-            libinput_tablet_tool_config_eraser_button_set_button(
-                LIBINPUTTOOL, ERASER_BUTTON_OVERRIDE == 0 ? libinput_tablet_tool_config_eraser_button_get_default_button(LIBINPUTTOOL) : ERASER_BUTTON_OVERRIDE);
-
-            const auto PRESSURE_RANGE_MIN = Config::mgr()->getDeviceFloat(NAME, "pressure_range_min", "input:tablettool:pressure_range_min");
-            const auto PRESSURE_RANGE_MAX = Config::mgr()->getDeviceFloat(NAME, "pressure_range_max", "input:tablettool:pressure_range_max");
-            libinput_tablet_tool_config_pressure_range_set(
-                LIBINPUTTOOL, PRESSURE_RANGE_MIN < 0.0 ? libinput_tablet_tool_config_pressure_range_get_default_minimum(LIBINPUTTOOL) : PRESSURE_RANGE_MIN,
-                PRESSURE_RANGE_MAX < 0.0 ? libinput_tablet_tool_config_pressure_range_get_default_maximum(LIBINPUTTOOL) : PRESSURE_RANGE_MAX);
-        }
+        DeviceConfig::applyTabletTool(t);
     }
 }
 

@@ -33,7 +33,6 @@
 #include "../helpers/math/Math.hpp"
 #include "../helpers/time/Time.hpp"
 #include "../helpers/cm/ColorRepresentation.hpp"
-#include "../../protocols/cursor-shape-v1.hpp"
 #include "../desktop/view/Popup.hpp"
 #include "Framebuffer.hpp"
 #include "Texture.hpp"
@@ -61,9 +60,6 @@ namespace EventLoop {
     class CEventLoopTimer;
 }
 class CToplevelExportProtocolManager;
-namespace Input {
-    class CInputManager;
-}
 namespace SessionLock {
     struct SSessionLockSurface;
 }
@@ -72,9 +68,6 @@ class CSessionTestRenderer;
 namespace Screenshare {
     class CScreenshareFrame;
 };
-namespace Pointer {
-    class CPointerManager;
-}
 
 namespace Render {
     using CScopeGuard = Hyprutils::Utils::CScopeGuard;
@@ -114,25 +107,10 @@ namespace Render {
         WP<Render::GL::CHyprOpenGLImpl> glBackend();
 
         void                            renderMonitor(PHLMONITOR pMonitor, bool commit = true);
-        void                            arrangeLayersForMonitor(const MONITORID&);
-        void                            damageSurface(SP<CWLSurfaceResource>, double, double, double scale = 1.0);
-        void                            damageWindow(PHLWINDOW, bool forceFull = false);
-        void                            damageBox(const CBox&, bool skipFrameSchedule = false);
-        void                            damageBox(const int& x, const int& y, const int& w, const int& h);
-        void                            damageRegion(const CRegion&);
-        void                            damageMonitor(PHLMONITOR);
-        void                            damageMirrorsWith(PHLMONITOR, const CRegion&);
-        bool                            shouldRenderWindow(PHLWINDOW, PHLMONITOR);
-        bool                            shouldRenderWindow(PHLWINDOW);
         bool                            shouldRenderMonitor(PHLMONITOR);
-        void                            ensureCursorRenderingMode();
-        bool                            shouldRenderCursor();
-        void                            setCursorHidden(bool hide);
 
         void                            ensureLockTexturesRendered(bool load);
         void                            renderLockscreen(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, const CBox& geometry);
-        void                            setCursorSurface(SP<Desktop::View::CWLSurface> surf, int hotspotX, int hotspotY, bool force = false);
-        void                            setCursorFromName(const std::string& name, bool force = false);
         void                            onRenderbufferDestroy(IRenderbuffer* rb);
         bool                            isNvidia();
         bool                            isIntel();
@@ -165,24 +143,10 @@ namespace Render {
         bool                                m_crashingInProgress = false;
         float                               m_crashingDistort    = 0.5f;
         wl_event_source*                    m_crashingLoop       = nullptr;
-        wl_event_source*                    m_cursorTicker       = nullptr;
 
-        struct SCursorData {
-            int                                          hotspotX      = 0;
-            int                                          hotspotY      = 0;
-            wpCursorShapeDeviceV1Shape                   shape         = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-            wpCursorShapeDeviceV1Shape                   shapePrevious = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-            CTimer                                       switchedTimer;
-            std::optional<SP<Desktop::View::CWLSurface>> surf;
-            std::string                                  name;
-        };
-
-        const SCursorData&     lastCursorData() const;
-        void                   forgetCursorSurface(const Desktop::View::CWLSurface* surf);
-
-        static void            addPassElement(CRenderContext& ctx, UP<IPassElement>&& element);
-        static CRenderPass&    currentPass(CRenderContext& ctx);
-        static UP<CScopeGuard> redirectPass(CRenderContext& ctx, CRenderPass* pass);
+        static void                         addPassElement(CRenderContext& ctx, UP<IPassElement>&& element);
+        static CRenderPass&                 currentPass(CRenderContext& ctx);
+        static UP<CScopeGuard>              redirectPass(CRenderContext& ctx, CRenderPass* pass);
 
         SP<ITexture> renderSplash(const std::function<SP<ITexture>(const int, const int, unsigned char* const)>& handleData, const int fontSize, const int maxWidth = 1024,
                                   const int maxHeight = 1024);
@@ -304,10 +268,7 @@ namespace Render {
         SP<ITexture>         m_lockDead3Texture;
         SP<ITexture>         m_lockTtyTextTexture;
 
-        void                 handleFullscreenSettings(PHLMONITOR pMonitor);
-
         // old private:
-        void arrangeLayerArray(PHLMONITOR, const std::vector<PHLLSREF>&, bool, CBox*);
         void renderWorkspace(CRenderContext& ctx, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now, const CBox& geometry);
         void renderWorkspace(CRenderContext& ctx, PHLWORKSPACE workspace, const Time::steady_tp& now, eSceneMode mode);
         void renderIME(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& now, const CBox& geometry);
@@ -338,36 +299,23 @@ namespace Render {
         ASP<Hyprgraphics::CImageResource> m_backgroundResource;
         bool                              m_backgroundResourceFailed = false;
 
-        bool                              m_cursorHidden            = false;
-        bool                              m_cursorHiddenByCondition = false;
-        bool                              m_cursorHasSurface        = false;
-        bool                              m_nvidia                  = false;
-        bool                              m_intel                   = false;
-        bool                              m_software                = false;
-        bool                              m_mgpu                    = false;
+        bool                              m_nvidia   = false;
+        bool                              m_intel    = false;
+        bool                              m_software = false;
+        bool                              m_mgpu     = false;
 
-        struct {
-            bool hiddenOnTouch    = false;
-            bool hiddenOnTablet   = false;
-            bool hiddenOnTimeout  = false;
-            bool hiddenOnKeyboard = false;
-        } m_cursorHiddenConditions;
-
-        std::vector<SP<IRenderbuffer>> m_renderbuffers;
-        std::vector<PHLWINDOWREF>      m_renderUnfocused;
-        SP<EventLoop::CEventLoopTimer> m_renderUnfocusedTimer;
+        std::vector<SP<IRenderbuffer>>    m_renderbuffers;
+        std::vector<PHLWINDOWREF>         m_renderUnfocused;
+        SP<EventLoop::CEventLoopTimer>    m_renderUnfocusedTimer;
 
         friend class CRenderPass;
         friend class Render::GL::CHyprOpenGLImpl;
         friend class Screenshare::CScreenshareFrame;
-        friend class Input::CInputManager;
-        friend class Pointer::CPointerManager;
         friend class Monitor::CMonitor;
         friend class CMonitorScene;
         friend class ::CSessionTestRenderer;
 
       private:
-        SCursorData  m_lastCursorData;
         SP<ITexture> m_screencopyDeniedTexture;
         uint         m_failedAssetsNo = 0;
 
@@ -375,9 +323,6 @@ namespace Render {
         bool         m_reloadScreenShader = true; // at launch it can be set
 
         struct {
-            CHyprSignalListener keyboardKey;
-            CHyprSignalListener mouseMove;
-            CHyprSignalListener monitorFocused;
             CHyprSignalListener windowUpdateRules;
         } m_listeners;
 

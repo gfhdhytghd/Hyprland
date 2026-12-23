@@ -3,7 +3,6 @@
 
 #include "../event/EventBus.hpp"
 #include "../output/Monitor.hpp"
-#include "../render/Renderer.hpp"
 #include "../config/shared/monitor/MonitorRuleManager.hpp"
 #include "../protocols/ColorManagement.hpp"
 #include "../output/MonitorFrameScheduler.hpp"
@@ -11,6 +10,8 @@
 #include "../input/InputManager.hpp"
 #include "../pointer/PointerManager.hpp"
 #include "../pointer/PointerController.hpp"
+#include "../output/Damage.hpp"
+#include "../config/ConfigValue.hpp"
 
 #include <unordered_set>
 
@@ -129,7 +130,7 @@ void CMonitorStateTracker::add(PHLMONITOR mon) {
 
     mon->updateSurfaceScaleTransformDetails();
 
-    Render::renderer()->damageMonitor(mon);
+    Monitor::Damage::monitor(mon);
     mon->m_frameScheduler->onFrame();
 
     if (PROTO::colorManagement && Core::compositor()->shouldChangePreferredImageDescription())

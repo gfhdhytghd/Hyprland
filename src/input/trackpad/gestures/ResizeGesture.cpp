@@ -2,8 +2,8 @@
 
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
-#include "../../../render/Renderer.hpp"
 #include "../../../layout/LayoutManager.hpp"
+#include "../../../output/Damage.hpp"
 
 void CResizeTrackpadGesture::begin(const ITrackpadGesture::STrackpadGestureBegin& e) {
     ITrackpadGesture::begin(e);
@@ -15,13 +15,13 @@ void CResizeTrackpadGesture::update(const ITrackpadGesture::STrackpadGestureUpda
     if (!m_window)
         return;
 
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 
     Layout::mgr()->resizeTarget((e.swipe ? e.swipe->delta : e.pinch->delta), m_window->layoutTarget(),
                                 Layout::cornerFromBox(m_window->getWindowMainSurfaceBox(), Input::mgr()->getMouseCoordsInternal()));
     m_window->finishAnimation();
 
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 }
 
 void CResizeTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {

@@ -17,6 +17,8 @@
 #include "../../output/Monitor.hpp"
 #include "../../state/MonitorState.hpp"
 #include "window/Window.hpp"
+#include "window/WindowPresentation.hpp"
+#include "../../output/Damage.hpp"
 #include <array>
 #include <ranges>
 
@@ -87,7 +89,7 @@ bool CPopup::focusAvailable() const {
 
     if (!m_windowOwner.expired()) {
         const auto WINDOW = m_windowOwner.lock();
-        return WINDOW->mapped() && WINDOW->acceptsInput() && Render::renderer()->shouldRenderWindow(WINDOW);
+        return WINDOW->mapped() && WINDOW->acceptsInput() && WINDOW->presentation().visible();
     }
 
     if (!m_layerOwner.expired())
@@ -131,7 +133,7 @@ void CPopup::initAllSignals() {
     Animation::mgr()->createAnimation(0.f, m_alpha.get(POPUP_ALPHA_FADE), Config::animationTree()->getAnimationPropertyConfig("fadePopupsIn"), AVARDAMAGE_NONE);
     m_alpha.get(POPUP_ALPHA_FADE)->setUpdateCallback([this](auto) {
         //
-        Render::renderer()->damageBox(CBox{coordsGlobal(), size()});
+        Monitor::Damage::box(CBox{coordsGlobal(), size()});
     });
     m_alpha.get(POPUP_ALPHA_FADE)
         ->setCallbackOnEnd(
@@ -140,7 +142,7 @@ void CPopup::initAllSignals() {
                     EventLoop::mgr()->doLater([p = m_self] {
                         if (!p)
                             return;
-                        Render::renderer()->damageBox(CBox{p->coordsGlobal(), p->size()});
+                        Monitor::Damage::box(CBox{p->coordsGlobal(), p->size()});
                         p->fullyDestroy();
                     });
                 }
@@ -208,7 +210,7 @@ void CPopup::onMap() {
 
     CBox       box = m_wlSurface->resource()->extends();
     box.translate(COORDS).expand(4);
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 
     m_lastPos = coordsRelativeToParent();
 
@@ -259,11 +261,11 @@ void CPopup::onUnmap() {
 
     CBox       box = m_wlSurface->resource()->extends();
     box.translate(COORDS).expand(4);
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 
     // damage the last popup's explicit max size as well
     box = CBox{COORDS, MAX_DAMAGE_SIZE}.expand(4);
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 
     m_lastSize = MAX_DAMAGE_SIZE;
 
@@ -293,7 +295,7 @@ void CPopup::onUnmap() {
                 return;
 
             auto box = CBox{p->coordsGlobal(), p->size()};
-            Render::renderer()->damageBox(box);
+            Monitor::Damage::box(box);
         },
         nullptr);
 
@@ -335,10 +337,10 @@ void CPopup::onCommit(bool ignoreSiblings) {
     if (m_lastSize != m_backend->surfaceSize() || m_requestedReposition || m_lastPos != COORDSLOCAL) {
         CBox box = {localToGlobal(m_lastPos), m_lastSize};
         box.expand(4);
-        Render::renderer()->damageBox(box);
+        Monitor::Damage::box(box);
         m_lastSize = m_backend->surfaceSize();
         box        = {COORDS, m_lastSize};
-        Render::renderer()->damageBox(box);
+        Monitor::Damage::box(box);
 
         m_lastPos = COORDSLOCAL;
 
@@ -348,7 +350,7 @@ void CPopup::onCommit(bool ignoreSiblings) {
     if (!ignoreSiblings && subsurfaceHead())
         subsurfaceHead()->recheckDamageForSubsurfaces();
 
-    Render::renderer()->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
+    Monitor::Damage::surface(m_wlSurface->resource(), COORDS.x, COORDS.y);
 
     m_requestedReposition = false;
 

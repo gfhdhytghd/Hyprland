@@ -8,9 +8,9 @@
 #include "../../desktop/history/WindowHistoryTracker.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../output/Monitor.hpp"
-#include "../../render/Renderer.hpp"
 
 #include "../../debug/log/Logger.hpp"
+#include "../../output/Damage.hpp"
 
 using namespace Layout;
 
@@ -84,13 +84,13 @@ SP<CSpace> CAlgorithm::space() const {
 void CAlgorithm::setFloating(SP<ITarget> target, bool floating, bool reposition) {
     removeTarget(target);
 
-    Render::renderer()->damageWindow(target->window());
+    Monitor::Damage::window(target->window());
 
     target->setFloating(floating);
 
     moveTarget(target, std::nullopt, reposition);
 
-    Render::renderer()->damageWindow(target->window());
+    Monitor::Damage::window(target->window());
 }
 
 size_t CAlgorithm::tiledTargets() const {

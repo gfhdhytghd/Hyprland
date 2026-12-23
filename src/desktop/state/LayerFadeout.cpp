@@ -6,7 +6,7 @@
 #include "../../output/Monitor.hpp"
 #include "../../protocols/LayerShell.hpp"
 #include "../../render/Framebuffer.hpp"
-#include "../../render/Renderer.hpp"
+#include "../../output/Damage.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +38,7 @@ static bool shouldBlurLayer(PHLLS layer) {
 
 static void damageFadeoutMonitor(PHLMONITORREF monitor) {
     if (const auto MONITOR = monitor.lock(); MONITOR)
-        Render::renderer()->damageMonitor(MONITOR);
+        Monitor::Damage::monitor(MONITOR);
 }
 
 SP<CLayerFadeout> CLayerFadeout::create(PHLLS layer, SP<Render::IFramebuffer> snapshot, float sourceAlpha) {

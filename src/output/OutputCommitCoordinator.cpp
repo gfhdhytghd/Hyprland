@@ -5,9 +5,10 @@
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../screenshare/ScreenshareManager.hpp"
 #include "../protocols/PresentationTime.hpp"
-#include "../render/Renderer.hpp"
 #include "../desktop/view/window/Window.hpp"
 #include "../debug/log/Logger.hpp"
+#include "Damage.hpp"
+#include "MonitorColorController.hpp"
 
 #include <cerrno>
 #include <cstring>
@@ -182,7 +183,7 @@ void COutputCommitCoordinator::submitted(SFrame& frame, bool async) {
         if (!frame.copyFBPrepared)
             m_monitor->resources()->markMirrorFBStale(frame.renderedDamage);
         if (!m_monitor->m_mirrors.empty())
-            Render::renderer()->damageMirrorsWith(m_monitor->m_self.lock(), frame.renderedDamage);
+            Monitor::Damage::mirrorsWith(m_monitor->m_self.lock(), frame.renderedDamage);
     } else if (!frame.copyFBPrepared)
         m_monitor->resources()->markMirrorFBStale();
 
@@ -240,7 +241,7 @@ void COutputCommitCoordinator::failed(SFrame&& frame, bool rollbackSwapchain) {
         }
         m_monitor->m_output->state->setBuffer(nullptr);
         m_monitor->m_lastScanout.reset();
-        m_monitor->m_previousFSWindow.reset();
+        m_monitor->m_colorController->invalidate();
     }
 
     m_monitor->m_tearingState.busy = false;

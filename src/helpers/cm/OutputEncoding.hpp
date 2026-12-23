@@ -155,7 +155,7 @@ namespace NColorManagement {
         bool hdrSupported      = false; // CMonitor::supportsHDR
         bool wantHDR           = false; // SOutputEncoding::hdr
         bool stagedHDR         = false; // the staged metadata signals PQ
-        bool initialized       = false; // a first frame already staged metadata (CMonitor::m_needsHDRupdate)
+        bool initialized       = false; // a first frame already staged metadata (CMonitorColorController::m_needsHDRupdate)
         bool scanoutCandidate  = false; // the previous frame was a scanout and the solitary surface is HDR: admission of its buffer follows
         bool fromSurface       = false; // the staged metadata is a scanout surface's
         bool surfaceWindow     = false; // ... of the presented fullscreen window

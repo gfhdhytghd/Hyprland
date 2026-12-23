@@ -1,6 +1,6 @@
 #include "Renderer.hpp"
 #include "../desktop/view/Subsurface.hpp"
-#include "SurfaceDamage.hpp"
+#include "../output/Damage.hpp"
 #include "../Compositor.hpp"
 #include "../helpers/math/Math.hpp"
 #include <algorithm>
@@ -31,16 +31,13 @@
 #include "../protocols/core/Compositor.hpp"
 #include "../protocols/DRMSyncobj.hpp"
 #include "../protocols/LinuxDMABUF.hpp"
-#include "../protocols/InputCapture.hpp"
 #include "../errorOverlay/Overlay.hpp"
 #include "../debug/Overlay.hpp"
 #include "../notification/NotificationOverlay.hpp"
 #include "../layout/LayoutManager.hpp"
 #include "../layout/space/Space.hpp"
-#include "../i18n/Engine.hpp"
 #include "../desktop/DesktopTypes.hpp"
 #include "../event/EventBus.hpp"
-#include "../helpers/CursorShapes.hpp"
 #include "../helpers/MainLoopExecutor.hpp"
 #include "../output/Monitor.hpp"
 #include "../output/OutputCommitCoordinator.hpp"
@@ -58,9 +55,6 @@
 #include "scene/SceneSelection.hpp"
 #include "SceneResources.hpp"
 #include "../debug/log/Logger.hpp"
-#include "../protocols/ColorManagement.hpp"
-#include "../helpers/cm/OutputEncoding.hpp"
-#include "../protocols/types/ContentType.hpp"
 #include "AsyncResourceGatherer.hpp"
 #include "ElementRenderer.hpp"
 #include "Framebuffer.hpp"
@@ -69,6 +63,8 @@
 #include "./pass/PreBlurElement.hpp"
 #include "../protocols/types/SurfaceState.hpp"
 #include "types.hpp"
+#include "../output/MonitorColorController.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
 #include <hyprgraphics/color/Color.hpp>
 #include <hyprutils/math/Mat3x3.hpp>
 #include <hyprutils/math/Region.hpp>
@@ -84,7 +80,6 @@
 #include <random>
 using namespace Hyprutils::Utils;
 using namespace Hyprutils::OS;
-using enum NContentType::eContentType;
 using namespace NColorManagement;
 using namespace Desktop::View;
 using namespace Render;
@@ -96,12 +91,6 @@ UP<IHyprRenderer>& Render::renderer() {
 
 extern "C" {
 #include <xf86drm.h>
-}
-
-static int cursorTicker(void* data) {
-    Render::renderer()->ensureCursorRenderingMode();
-    wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 500);
-    return 0;
 }
 
 IHyprRenderer::IHyprRenderer() {
@@ -154,45 +143,10 @@ IHyprRenderer::IHyprRenderer() {
     if (m_nvidia)
         LOG(Log::WARN, "NVIDIA detected, please remember to follow nvidia instructions on the wiki");
 
-    // cursor hiding stuff
-
-    m_listeners.keyboardKey = Event::bus()->m_events.input.keyboard.key.listen([this](IKeyboard::SKeyEvent e, Event::SCallbackInfo&) {
-        if (m_cursorHiddenConditions.hiddenOnKeyboard)
-            return;
-
-        m_cursorHiddenConditions.hiddenOnKeyboard = true;
-        ensureCursorRenderingMode();
-    });
-
-    m_listeners.mouseMove = Event::bus()->m_events.input.mouse.move.listen([this](Vector2D pos, Event::SCallbackInfo&) {
-        if (!m_cursorHiddenConditions.hiddenOnKeyboard && m_cursorHiddenConditions.hiddenOnTouch == Input::mgr()->m_lastInputTouch &&
-            m_cursorHiddenConditions.hiddenOnTablet == Input::mgr()->m_lastInputTablet && !m_cursorHiddenConditions.hiddenOnTimeout)
-            return;
-
-        m_cursorHiddenConditions.hiddenOnKeyboard = false;
-        m_cursorHiddenConditions.hiddenOnTimeout  = false;
-        m_cursorHiddenConditions.hiddenOnTouch    = Input::mgr()->m_lastInputTouch;
-        m_cursorHiddenConditions.hiddenOnTablet   = Input::mgr()->m_lastInputTablet;
-        ensureCursorRenderingMode();
-    });
-
-    m_listeners.monitorFocused = Event::bus()->m_events.monitor.focused.listen([this](PHLMONITOR mon) {
-        EventLoop::mgr()->doLater([this]() {
-            if (!ErrorOverlay::overlay()->active())
-                return;
-            for (auto& m : State::monitorState()->monitors()) {
-                arrangeLayersForMonitor(m->m_id);
-            }
-        });
-    });
-
     m_listeners.windowUpdateRules = Event::bus()->m_events.window.updateRules.listen([this](PHLWINDOW window) {
         if (window->m_ruleApplicator->renderUnfocused().valueOrDefault())
             addWindowToRenderUnfocused(window);
     });
-
-    m_cursorTicker = wl_event_loop_add_timer(Core::compositor()->m_wlEventLoop, cursorTicker, nullptr);
-    wl_event_source_timer_update(m_cursorTicker, 500);
 
     m_renderUnfocusedTimer = makeShared<EventLoop::CEventLoopTimer>(
         std::nullopt,
@@ -209,8 +163,8 @@ IHyprRenderer::IHyprRenderer() {
                     continue;
                 }
 
-                // windows can pass shouldRenderWindow and still be skipped at alpha 0 (e.g. inactive group members)
-                if (!w->wlSurface() || !w->wlSurface()->resource() || (shouldRenderWindow(w.lock()) && w->presentation().renderPresentation().alphaVisible))
+                // windows can be visible and still be skipped at alpha 0 (e.g. inactive group members)
+                if (!w->wlSurface() || !w->wlSurface()->resource() || (w->presentation().visible() && w->presentation().renderPresentation().alphaVisible))
                     continue;
 
                 w->wlSurface()->resource()->breadthfirst(
@@ -233,104 +187,11 @@ IHyprRenderer::IHyprRenderer() {
 }
 
 IHyprRenderer::~IHyprRenderer() {
-    if (m_cursorTicker)
-        wl_event_source_remove(m_cursorTicker);
+    ;
 }
 
 WP<Render::GL::CHyprOpenGLImpl> IHyprRenderer::glBackend() {
     return Render::GL::gl();
-}
-
-bool IHyprRenderer::shouldRenderWindow(PHLWINDOW pWindow, PHLMONITOR pMonitor) {
-    if (!pWindow->presentation().visibleOnMonitor(pMonitor))
-        return false;
-
-    const auto PWINDOWWORKSPACE = pWindow->presentation().workspace();
-    const auto PWINDOWMONITOR   = pWindow->presentation().monitor();
-    if (!PWINDOWWORKSPACE)
-        return false;
-
-    if (pWindow->m_state & WINDOW_STATE_PINNED)
-        return true;
-
-    // if the window is being moved to a workspace that is not invisible, and the alpha is > 0.F, render it.
-    if (pWindow->presentation().movingFromMonitor() && pWindow->presentation().alpha(WINDOW_ALPHA_MOVE_TO_WORKSPACE)->isBeingAnimated() &&
-        pWindow->presentation().alphaValue(WINDOW_ALPHA_MOVE_TO_WORKSPACE) > 0.F && !PWINDOWWORKSPACE->visible())
-        return true;
-
-    if (PWINDOWWORKSPACE && PWINDOWWORKSPACE->m_monitor == pMonitor) {
-        if (PWINDOWWORKSPACE->m_renderOffset->isBeingAnimated() || PWINDOWWORKSPACE->m_alpha->isBeingAnimated() || PWINDOWWORKSPACE->m_forceRendering)
-            return true;
-
-        // if hidden behind fullscreen
-        if (Fullscreen::controller()->getPresentedFullscreenWindow(PWINDOWWORKSPACE) && !Fullscreen::controller()->isAllowedOverPresentedFullscreen(pWindow) &&
-            pWindow->presentation().alphaValue(WINDOW_ALPHA_FADE) * pWindow->presentation().alphaValue(WINDOW_ALPHA_FULLSCREEN) == 0)
-            return false;
-
-        if (!PWINDOWWORKSPACE->m_renderOffset->isBeingAnimated() && !PWINDOWWORKSPACE->m_alpha->isBeingAnimated() && !PWINDOWWORKSPACE->visible())
-            return false;
-    }
-
-    if (PWINDOWMONITOR == pMonitor)
-        return true;
-
-    if (!PWINDOWWORKSPACE->visible() && PWINDOWMONITOR != pMonitor)
-        return false;
-
-    // if not, check if it maybe is active on a different monitor.
-    if (PWINDOWWORKSPACE->visible() && pWindow->isFloating() /* tiled windows can't be multi-ws */)
-        return !Fullscreen::controller()->isPresentedFullscreen(pWindow); // Do not draw fullscreen windows on other monitors
-
-    if (pMonitor->m_activeSpecialWorkspace == PWINDOWWORKSPACE)
-        return true;
-
-    // if window is tiled and it's flying in, don't render on other mons (for slide)
-    if (!pWindow->isFloating() && pWindow->positionAnimation()->isBeingAnimated() && pWindow->presentation().animatingIn() && PWINDOWMONITOR != pMonitor)
-        return false;
-
-    if (pWindow->positionAnimation()->isBeingAnimated()) {
-        if (PWINDOWWORKSPACE && PWINDOWWORKSPACE->type() != Workspace::eWorkspaceType::SPECIAL && PWINDOWWORKSPACE->m_renderOffset->isBeingAnimated())
-            return false;
-        // render window if window and monitor intersect
-        // (when moving out of or through a monitor)
-        CBox windowBox = pWindow->getFullWindowBoundingBox();
-        if (PWINDOWWORKSPACE && PWINDOWWORKSPACE->m_renderOffset->isBeingAnimated())
-            windowBox.translate(PWINDOWWORKSPACE->m_renderOffset->value());
-        windowBox.translate(pWindow->presentation().floatingOffset());
-
-        const CBox monitorBox = {pMonitor->m_position, pMonitor->m_size};
-        if (!windowBox.intersection(monitorBox).empty() && (PWINDOWWORKSPACE == pMonitor->m_activeWorkspace || pWindow->presentation().movingFromMonitor()))
-            return true;
-    }
-
-    return false;
-}
-
-bool IHyprRenderer::shouldRenderWindow(PHLWINDOW pWindow) {
-
-    if (!validMapped(pWindow))
-        return false;
-
-    const auto PWORKSPACE = pWindow->presentation().workspace();
-
-    if (!PWORKSPACE)
-        return false;
-
-    if ((pWindow->m_state & WINDOW_STATE_PINNED) || PWORKSPACE->m_forceRendering)
-        return true;
-
-    if (PWORKSPACE && PWORKSPACE->visible())
-        return true;
-
-    for (auto const& m : State::monitorState()->monitors()) {
-        if (PWORKSPACE && PWORKSPACE->m_monitor == m && (PWORKSPACE->m_renderOffset->isBeingAnimated() || PWORKSPACE->m_alpha->isBeingAnimated()))
-            return true;
-
-        if (m->m_activeSpecialWorkspace == PWORKSPACE)
-            return true;
-    }
-
-    return false;
 }
 
 bool IHyprRenderer::shouldRenderMonitor(PHLMONITOR monitor) {
@@ -345,7 +206,7 @@ bool IHyprRenderer::shouldRenderMonitor(PHLMONITOR monitor) {
 
 bool IHyprRenderer::shouldRenderWindowInScene(PHLWINDOW window, PHLMONITOR monitor, PHLWORKSPACE workspace, eSceneMode mode) {
     if (mode == eSceneMode::MONITOR)
-        return sceneSelectsWindow(mode, {.monitorVisible = shouldRenderWindow(window, monitor)});
+        return sceneSelectsWindow(mode, {.monitorVisible = window->presentation().visibleOn(monitor)});
 
     return sceneSelectsWindow(mode,
                               {
@@ -562,7 +423,7 @@ void IHyprRenderer::renderWorkspaceWindows(CRenderContext& ctx, PHLMONITOR pMoni
         const auto PWORKSPACE           = w->presentation().workspace();
         const bool IGNORE_SPECIAL_CHECK = (w->presentation().movingFromMonitor() && (PWORKSPACE && !PWORKSPACE->visible()))
             // If the window is currently on a special workspace but is visible on this normal workspace, we should render it in this workspace as well
-            || (!SPECIAL && PWORKSPACE->m_monitor != pMonitor && w->presentation().onSpecialWorkspace() && shouldRenderWindow(w.lock(), pMonitor));
+            || (!SPECIAL && PWORKSPACE->m_monitor != pMonitor && w->presentation().onSpecialWorkspace() && w->presentation().visibleOn(pMonitor));
 
         if (!IGNORE_SPECIAL_CHECK && SPECIAL != w->presentation().onSpecialWorkspace())
             continue;
@@ -634,7 +495,7 @@ static bool popupInputAllowsRendering(WP<Desktop::View::CPopup> popup) {
     if (Fullscreen::controller()->getPresentedFullscreenWindow(WINDOW->presentation().workspace()) && !Fullscreen::controller()->isAllowedOverPresentedFullscreen(WINDOW))
         return false;
 
-    return Render::renderer()->shouldRenderWindow(WINDOW);
+    return WINDOW->presentation().visible();
 }
 
 static bool shouldRenderPopup(WP<Desktop::View::CPopup> popup, bool workspaceScene) {
@@ -1525,7 +1386,7 @@ void IHyprRenderer::requestBackgroundResource() {
     // doesn't have to be ASP as it's passed
     SP<CMainLoopExecutor> executor = makeShared<CMainLoopExecutor>([this] {
         for (const auto& m : State::monitorState()->monitors()) {
-            damageMonitor(m);
+            Monitor::Damage::monitor(m);
         }
     });
 
@@ -2253,7 +2114,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
     }
 
     // Resolve output color state before the damage gate and before choosing render resources.
-    handleFullscreenSettings(pMonitor);
+    pMonitor->m_colorController->apply();
 
     static const auto PSENDCONTENTTYPE   = CConfigValue<Config::BOOL>("render:send_content_type");
     const auto        desiredContentType = *PSENDCONTENTTYPE ? pMonitor->m_output->state->state().contentType : DRM_MODE_CONTENT_TYPE_NO_DATA;
@@ -2282,7 +2143,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
 
     if (!pMonitor->m_lastScanout.expired() || pMonitor->m_directScanoutIsActive) {
         pMonitor->handleDSleave();
-        handleFullscreenSettings(pMonitor);
+        pMonitor->m_colorController->apply();
     }
 
     Event::bus()->m_events.render.pre.emit(pMonitor);
@@ -2407,7 +2268,7 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
             sendFrameEventsToWorkspace(pMonitor, pMonitor->m_activeSpecialWorkspace, NOW);
     }
 
-    renderCursor = renderCursor && shouldRenderCursor();
+    renderCursor = renderCursor && Pointer::Cursor::visibility()->shouldRender();
 
     if (renderCursor) {
         TRACY_GPU_ZONE("RenderCursor");
@@ -2470,173 +2331,6 @@ void IHyprRenderer::renderMonitor(PHLMONITOR pMonitor, bool commit) {
         } else
             Debug::overlay()->renderDataNoOverlay(pMonitor, durationUs);
     }
-}
-
-static void applySurfaceHDRMetadata(const SImageDescription& description, PHLMONITOR pMonitor) {
-    // Preserve the fullscreen surface's mastering metadata during a scanout dropout.
-    // Composited frames have no known content light levels (CTA-861.3: 0 = unknown).
-    const auto WANTED = selectHDRMetadata(description, true);
-    if (hdrMetadataEqual(WANTED, pMonitor->m_output->state->state().hdrMetadata))
-        return;
-
-    LOG(Log::INFO, "[CM] Updating HDR metadata from surface");
-    pMonitor->m_output->state->setHDRMetadata(WANTED);
-}
-
-void IHyprRenderer::handleFullscreenSettings(PHLMONITOR pMonitor) {
-    const auto  oldMetadata = pMonitor->m_output->state->state().hdrMetadata;
-    static auto PCT         = CConfigValue<Config::BOOL>("render:send_content_type");
-
-    // One snapshot of the presented fullscreen window, one capability snapshot and one decision set the encoded pixels, the connector
-    // signalling, the auto HDR offer and the CTM below: they must never disagree.
-    const auto FULLSCREEN_WINDOW = pMonitor->updateFullscreenColorSource();
-    const auto CAPS              = pMonitor->colorCapabilities();
-    const auto ENCODING          = resolveOutputEncoding(pMonitor->outputEncodingInputs(CAPS));
-    const bool wantHDR           = ENCODING.hdr();
-    pMonitor->applyOutputEncoding(ENCODING);
-
-    // Surface metadata belongs to the buffer that reaches the display: the solitary resource scanout submits, or that a composited frame
-    // shows alone. The output's own metadata is built only when the decision compares with it.
-    const auto&                        OUTPUT = pMonitor->m_imageDescription->value();
-    std::optional<hdr_output_metadata> outputMetadata;
-    const auto                         OUTPUT_METADATA = [&]() -> const hdr_output_metadata& {
-        if (!outputMetadata)
-            outputMetadata = selectHDRMetadata(OUTPUT, CAPS.hdr && wantHDR);
-        return *outputMetadata;
-    };
-    const bool SCANOUT  = !pMonitor->m_lastScanout.expired();
-    const auto SURFACE  = CAPS.hdr && wantHDR && (SCANOUT || pMonitor->m_hdrMetadataFromSurface) ? pMonitor->solitaryColorDescription() : PImageDescription{};
-    const auto METADATA = decideHDRMetadata(
-        {
-            .hdrSupported      = CAPS.hdr,
-            .wantHDR           = wantHDR,
-            .stagedHDR         = pMonitor->inHDR(),
-            .initialized       = pMonitor->m_needsHDRupdate,
-            .scanoutCandidate  = SCANOUT && SURFACE && SURFACE->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ,
-            .fromSurface       = pMonitor->m_hdrMetadataFromSurface,
-            .surfaceWindow     = FULLSCREEN_WINDOW && pMonitor->m_hdrMetadataWindow == FULLSCREEN_WINDOW,
-            .surfaceComposites = SURFACE && compositeReproducesSurface(SURFACE->value(), OUTPUT) && pMonitor->fullscreenCoversFrame(),
-        },
-        [&] { return hdrMetadataEqual(OUTPUT_METADATA(), pMonitor->m_output->state->state().hdrMetadata); });
-
-    switch (METADATA.source) {
-        case HDR_METADATA_KEEP: break;
-        case HDR_METADATA_OUTPUT:
-            if (METADATA.force || !hdrMetadataEqual(OUTPUT_METADATA(), pMonitor->m_output->state->state().hdrMetadata)) {
-                LOG(Log::INFO, !CAPS.hdr ? "[CM] HDR not supported, restoring SDR mode" : (wantHDR ? "[CM] Updating HDR metadata from monitor" : "[CM] Restoring SDR mode"));
-                pMonitor->m_output->state->setHDRMetadata(OUTPUT_METADATA());
-            }
-            break;
-        case HDR_METADATA_SURFACE: applySurfaceHDRMetadata(SURFACE->value(), pMonitor); break;
-    }
-
-    if (!METADATA.keepSurface) {
-        pMonitor->m_hdrMetadataFromSurface = false;
-        pMonitor->m_hdrMetadataWindow.reset();
-    }
-    pMonitor->m_needsHDRupdate = METADATA.initialized;
-
-    const bool needsWCG = pMonitor->wantsWideColor();
-    if (pMonitor->m_output->state->state().wideColorGamut != needsWCG) {
-        LOG(Log::TRACE, "Setting wide color gamut {}", needsWCG ? "on" : "off");
-        pMonitor->m_output->state->setWideColorGamut(needsWCG);
-
-        // FIXME do not trust enabled10bit, auto switch to 10bit and back if needed
-        if (needsWCG && !pMonitor->m_enabled10bit) {
-            LOG(Log::WARN, "Wide color gamut is enabled but the display is not in 10bit mode");
-            static bool shown = false;
-            if (!shown) {
-                Notification::overlay()->addNotification(I18n::i18nEngine()->localize(I18n::TXT_KEY_NOTIF_WIDE_COLOR_NOT_10B, {{"name", pMonitor->m_name}}), CHyprColor{}, 15000,
-                                                         ICON_WARNING);
-                shown = true;
-            }
-        }
-    }
-
-    if (*PCT)
-        pMonitor->m_output->state->setContentType(NContentType::toDRM(FULLSCREEN_WINDOW ? FULLSCREEN_WINDOW->getContentType() : CONTENT_TYPE_NONE));
-
-    const auto CTM_INPUTS       = pMonitor->fullscreenCTMInputs();
-    const auto OLD_CTM          = pMonitor->m_output->state->state().ctm;
-    const bool OLD_BYPASS       = pMonitor->m_noShaderCM;
-    const auto OLD_CURSOR_PLANE = Pointer::cursorPlaneDescription(pMonitor->m_imageDescription, pMonitor->m_fullscreenCTMSource, OLD_BYPASS);
-    // user CTM changes schedule their own frame, see CMonitor::setCTM
-    const bool USER_CTM_UPDATE = pMonitor->m_ctmUpdated;
-
-    // A direct scanout converted by the display hardware owns the CTM, see CMonitor::attemptDirectScanout.
-    if (!pMonitor->usesHardwareCM() &&
-        (FULLSCREEN_WINDOW != pMonitor->m_previousFSWindow || CTM_INPUTS != pMonitor->m_fullscreenCTMInputs || (!FULLSCREEN_WINDOW && pMonitor->m_noShaderCTM) ||
-         pMonitor->m_ctmUpdated)) {
-        pMonitor->m_fullscreenCTMInputs = CTM_INPUTS;
-        auto decision                   = decideFullscreenCTM(CTM_INPUTS);
-
-        if (decision == FS_CTM_CONVERT) {
-            auto conversion = pMonitor->solitaryColorDescription()->getPrimaries()->convertMatrix(pMonitor->m_imageDescription->getPrimaries());
-            if (pMonitor->m_ctm != Mat3x3::identity() && CTM_INPUTS.interop) {
-                const auto&                          ctm    = pMonitor->m_ctm.getMatrix();
-                std::array<std::array<double, 3>, 3> values = {
-                    {
-                        {ctm[0], ctm[1], ctm[2]},
-                        {ctm[3], ctm[4], ctm[5]},
-                        {ctm[6], ctm[7], ctm[8]},
-                    },
-                };
-                conversion = conversion * Hyprgraphics::CMatrix3(values);
-            }
-            const auto mat = conversion.mat();
-            // clang-format off
-            const std::array<float, 9> CTM = {
-                mat[0][0], mat[0][1], mat[0][2], //
-                mat[1][0], mat[1][1], mat[1][2], //
-                mat[2][0], mat[2][1], mat[2][2], //
-            };
-            // clang-format on
-
-            // The shaders may only skip their conversion once the CTM that replaces it is staged.
-            if (pMonitor->stageCTM(CTM)) {
-                LOG(Log::INFO, "[CM] Updating fullscreen CTM");
-                pMonitor->m_noShaderCTM         = true;
-                pMonitor->m_noShaderCM          = true;
-                pMonitor->m_fullscreenCTMSource = pMonitor->solitaryColorDescription();
-                pMonitor->m_ctmUpdated          = false;
-            } else
-                decision = fullscreenCTMWithoutConversion(CTM_INPUTS);
-        }
-
-        if (decision == FS_CTM_IDENTITY) {
-            LOG(Log::INFO, "[CM] Setting identity CTM");
-            // only suppresses the composited CTM (hyprsunset), the content still needs shader CM
-            pMonitor->m_noShaderCTM = true;
-            pMonitor->m_noShaderCM  = false;
-            pMonitor->m_ctmUpdated  = false;
-
-            pMonitor->stageCTM(Mat3x3::identity());
-        } else if (decision == FS_CTM_RESTORE && pMonitor->m_noShaderCTM) {
-            LOG(Log::INFO, "[CM] No fullscreen CTM, restoring previous one");
-            pMonitor->m_noShaderCTM = false;
-            pMonitor->m_noShaderCM  = false;
-            pMonitor->m_ctmUpdated  = true;
-        }
-    }
-
-    if (pMonitor->m_ctmUpdated && !pMonitor->m_noShaderCTM && !pMonitor->usesHardwareCM()) {
-        pMonitor->m_ctmUpdated = false;
-        pMonitor->stageCTM(pMonitor->m_ctm);
-    }
-
-    if (pMonitor->updateAutoHDROffer() && PROTO::colorManagement)
-        PROTO::colorManagement->recheckFeedbacks();
-
-    pMonitor->m_previousFSWindow = FULLSCREEN_WINDOW;
-
-    const bool bypassChanged = OLD_BYPASS != pMonitor->m_noShaderCM;
-    const auto CURSOR_PLANE  = Pointer::cursorPlaneDescription(pMonitor->m_imageDescription, pMonitor->m_fullscreenCTMSource, pMonitor->m_noShaderCM);
-    if (OLD_CURSOR_PLANE != CURSOR_PLANE)
-        Pointer::mgr()->onMonitorImageDescriptionChanged();
-
-    // Staged signalling, a fullscreen CTM decision or a shader bypass change needs a frame that commits it, even without other damage.
-    if (!hdrMetadataEqual(oldMetadata, pMonitor->m_output->state->state().hdrMetadata) || bypassChanged || (!USER_CTM_UPDATE && OLD_CTM != pMonitor->m_output->state->state().ctm))
-        damageMonitor(pMonitor);
 }
 
 bool IHyprRenderer::commitPendingAndDoExplicitSync(PHLMONITOR pMonitor, std::optional<Monitor::CDamageRing::CTransaction> damage, const CRegion& renderedDamage) {
@@ -2709,451 +2403,8 @@ void IHyprRenderer::setSurfaceScanoutMode(SP<CWLSurfaceResource> surface, PHLMON
 
 // taken from Sway.
 // this is just too much of a spaghetti for me to understand
-static void applyExclusive(CBox& usableArea, uint32_t anchor, int32_t exclusive, uint32_t exclusiveEdge, int32_t marginTop, int32_t marginRight, int32_t marginBottom,
-                           int32_t marginLeft) {
-    if (exclusive <= 0) {
-        return;
-    }
-    struct {
-        uint32_t singular_anchor;
-        uint32_t anchor_triplet;
-        double*  positive_axis;
-        double*  negative_axis;
-        int      margin;
-    } edges[] = {
-        // Top
-        {
-            .singular_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP,
-            .anchor_triplet  = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP,
-            .positive_axis   = &usableArea.y,
-            .negative_axis   = &usableArea.height,
-            .margin          = marginTop,
-        },
-        // Bottom
-        {
-            .singular_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-            .anchor_triplet  = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-            .positive_axis   = nullptr,
-            .negative_axis   = &usableArea.height,
-            .margin          = marginBottom,
-        },
-        // Left
-        {
-            .singular_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT,
-            .anchor_triplet  = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-            .positive_axis   = &usableArea.x,
-            .negative_axis   = &usableArea.width,
-            .margin          = marginLeft,
-        },
-        // Right
-        {
-            .singular_anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT,
-            .anchor_triplet  = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
-            .positive_axis   = nullptr,
-            .negative_axis   = &usableArea.width,
-            .margin          = marginRight,
-        },
-    };
-    for (size_t i = 0; i < sizeof(edges) / sizeof(edges[0]); ++i) {
-        if ((exclusiveEdge == edges[i].singular_anchor || anchor == edges[i].singular_anchor || anchor == edges[i].anchor_triplet) && exclusive + edges[i].margin > 0) {
-            if (edges[i].positive_axis) {
-                *edges[i].positive_axis += exclusive + edges[i].margin;
-            }
-            if (edges[i].negative_axis) {
-                *edges[i].negative_axis -= exclusive + edges[i].margin;
-            }
-            break;
-        }
-    }
-}
-
-void IHyprRenderer::arrangeLayerArray(PHLMONITOR pMonitor, const std::vector<PHLLSREF>& layerSurfaces, bool exclusiveZone, CBox* usableArea) {
-    CBox full_area = {pMonitor->m_position.x, pMonitor->m_position.y, pMonitor->m_size.x, pMonitor->m_size.y};
-
-    for (auto const& ls : layerSurfaces) {
-        if (!ls || !ls->m_layerSurface || (ls->m_flags & LAYER_FLAG_DEAD))
-            continue;
-
-        const auto PLAYER = ls->m_layerSurface;
-        const auto PSTATE = &PLAYER->m_current;
-        if (exclusiveZone != (PSTATE->exclusive > 0))
-            continue;
-
-        CBox bounds;
-        if (PSTATE->exclusive == -1)
-            bounds = full_area;
-        else
-            bounds = *usableArea;
-
-        const Vector2D OLDSIZE = {ls->m_geometry.width, ls->m_geometry.height};
-
-        CBox           box = {{}, PSTATE->desiredSize};
-        // Horizontal axis
-        const uint32_t both_horiz = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-        if (box.width == 0)
-            box.x = bounds.x;
-        else if ((PSTATE->anchor & both_horiz) == both_horiz)
-            box.x = bounds.x + ((bounds.width / 2) - (box.width / 2));
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT))
-            box.x = bounds.x;
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
-            box.x = bounds.x + (bounds.width - box.width);
-        else
-            box.x = bounds.x + ((bounds.width / 2) - (box.width / 2));
-
-        // Vertical axis
-        const uint32_t both_vert = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-        if (box.height == 0)
-            box.y = bounds.y;
-        else if ((PSTATE->anchor & both_vert) == both_vert)
-            box.y = bounds.y + ((bounds.height / 2) - (box.height / 2));
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP))
-            box.y = bounds.y;
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
-            box.y = bounds.y + (bounds.height - box.height);
-        else
-            box.y = bounds.y + ((bounds.height / 2) - (box.height / 2));
-
-        // Margin
-        if (box.width == 0) {
-            box.x += PSTATE->margin.left;
-            box.width = bounds.width - (PSTATE->margin.left + PSTATE->margin.right);
-        } else if ((PSTATE->anchor & both_horiz) == both_horiz)
-            ; // don't apply margins
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT))
-            box.x += PSTATE->margin.left;
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT))
-            box.x -= PSTATE->margin.right;
-
-        if (box.height == 0) {
-            box.y += PSTATE->margin.top;
-            box.height = bounds.height - (PSTATE->margin.top + PSTATE->margin.bottom);
-        } else if ((PSTATE->anchor & both_vert) == both_vert)
-            ; // don't apply margins
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP))
-            box.y += PSTATE->margin.top;
-        else if ((PSTATE->anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM))
-            box.y -= PSTATE->margin.bottom;
-
-        if (box.width <= 0 || box.height <= 0) {
-            LOG(Log::ERR, "LayerSurface {:x} has a negative/zero w/h???", rc<uintptr_t>(ls.get()));
-            continue;
-        }
-
-        box.round(); // fix rounding errors
-
-        ls->m_geometry = box;
-
-        applyExclusive(*usableArea, PSTATE->anchor, PSTATE->exclusive, PSTATE->exclusiveEdge, PSTATE->margin.top, PSTATE->margin.right, PSTATE->margin.bottom, PSTATE->margin.left);
-
-        if (Vector2D{box.width, box.height} != OLDSIZE)
-            ls->m_layerSurface->configure(box.size());
-
-        ls->setBox(box);
-    }
-}
-
-void IHyprRenderer::arrangeLayersForMonitor(const MONITORID& monitor) {
-    const auto PMONITOR = State::monitorState()->query().id(monitor).run();
-
-    if (!PMONITOR || PMONITOR->m_size.x <= 0 || PMONITOR->m_size.y <= 0)
-        return;
-
-    // Reset the reserved
-    PMONITOR->m_reservedArea.resetType(Desktop::RESERVED_DYNAMIC_TYPE_LS);
-
-    const CBox ORIGINAL_USABLE_AREA = PMONITOR->logicalBoxMinusReserved();
-    CBox       usableArea           = ORIGINAL_USABLE_AREA;
-
-    for (auto& la : PMONITOR->m_layerSurfaceLayers) {
-        std::ranges::stable_sort(
-            la, [](const PHLLSREF& a, const PHLLSREF& b) { return a->m_ruleApplicator->order().valueOrDefault() > b->m_ruleApplicator->order().valueOrDefault(); });
-    }
-
-    for (auto const& la : PMONITOR->m_layerSurfaceLayers)
-        arrangeLayerArray(PMONITOR, la, true, &usableArea);
-
-    for (auto const& la : PMONITOR->m_layerSurfaceLayers)
-        arrangeLayerArray(PMONITOR, la, false, &usableArea);
-
-    PMONITOR->m_reservedArea.addType(Desktop::RESERVED_DYNAMIC_TYPE_LS, Desktop::CReservedArea{ORIGINAL_USABLE_AREA, usableArea});
-
-    // damage the monitor if can
-    damageMonitor(PMONITOR);
-
-    Layout::mgr()->invalidateMonitorGeometries(PMONITOR);
-}
-
-void IHyprRenderer::damageSurface(SP<CWLSurfaceResource> pSurface, double x, double y, double scale) {
-    if (!pSurface)
-        return; // wut?
-
-    const auto WLSURF = Desktop::View::CWLSurface::fromResource(pSurface);
-    if (!WLSURF) {
-        LOG(Log::ERR, "BUG THIS: No CWLSurface for surface in damageSurface!!!");
-        return;
-    }
-
-    const auto SURFACE_BOX = WLSURF->getSurfaceBoxGlobal();
-
-    // hack: schedule frame events
-    if (!pSurface->m_current.callbacks.empty() && SURFACE_BOX && !SURFACE_BOX->empty()) {
-        for (auto const& m : State::monitorState()->monitors()) {
-            if (!m->m_output)
-                continue;
-
-            if (SURFACE_BOX->overlaps(m->logicalBox()))
-                m->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
-        }
-    }
-
-    CRegion damageBox = WLSURF->computeDamage(SURFACE_BOX);
-    if (damageBox.empty())
-        return;
-
-    if (scale != 1.0)
-        damageBox.scale(scale);
-
-    Vector2D position = {x, y};
-    if (const auto SUBSURFACE = Desktop::View::CSubsurface::fromView(WLSURF->view())) {
-        const auto PROJECTION = SUBSURFACE->renderScale();
-        if (PROJECTION != Vector2D{1, 1}) {
-            // Match the window-local offset and size used by CSurfacePassElement.
-            position += SUBSURFACE->coordsRelativeToParent() * (PROJECTION - Vector2D{1, 1});
-            damageBox.scale(PROJECTION);
-            clipSurfaceDamage(damageBox, pSurface->m_current.size * PROJECTION);
-        }
-    }
-    const auto EXTENTS = damageBox.getExtents().translate(position);
-
-    for (auto const& m : State::monitorState()->monitors()) {
-        if (!m->m_output)
-            continue;
-        if (!EXTENTS.overlaps(m->logicalBox()))
-            continue;
-
-        m->addDamage(surfaceDamageToPixels(damageBox, position - m->m_position, m->m_scale));
-    }
-
-    static auto PLOGDAMAGE = CConfigValue<Config::BOOL>("debug:log_damage");
-
-    if (*PLOGDAMAGE)
-        LOG(Log::DEBUG, "Damage: Surface (extents): xy: {}, {} wh: {}, {}", EXTENTS.x, EXTENTS.y, EXTENTS.w, EXTENTS.h);
-}
-
-void IHyprRenderer::damageWindow(PHLWINDOW pWindow, bool forceFull) {
-    CBox       windowBox        = pWindow->getFullWindowBoundingBox();
-    const auto PWINDOWWORKSPACE = pWindow->presentation().workspace();
-    if (PWINDOWWORKSPACE && PWINDOWWORKSPACE->m_renderOffset->isBeingAnimated() && !(pWindow->m_state & WINDOW_STATE_PINNED))
-        windowBox.translate(PWINDOWWORKSPACE->m_renderOffset->value());
-    windowBox.translate(pWindow->presentation().floatingOffset());
-    windowBox = pWindow->effects().transformBoxForDamage(windowBox);
-
-    for (auto const& m : State::monitorState()->monitors()) {
-        if (forceFull || shouldRenderWindow(pWindow, m)) { // only damage if window is rendered on monitor
-            CBox fixedDamageBox = {windowBox.x - m->m_position.x, windowBox.y - m->m_position.y, windowBox.width, windowBox.height};
-            fixedDamageBox.scale(m->m_scale).round();
-            m->addDamage(fixedDamageBox);
-        }
-    }
-
-    static auto PLOGDAMAGE = CConfigValue<Config::BOOL>("debug:log_damage");
-
-    if (*PLOGDAMAGE)
-        LOG(Log::DEBUG, "Damage: Window ({}): xy: {}, {} wh: {}, {}", pWindow->metadata().title(), windowBox.x, windowBox.y, windowBox.width, windowBox.height);
-}
-
-void IHyprRenderer::damageMonitor(PHLMONITOR pMonitor) {
-    if (!pMonitor || pMonitor->isMirror())
-        return;
-
-    CBox damageBox = {0, 0, INT16_MAX, INT16_MAX};
-    pMonitor->addDamage(damageBox);
-
-    static auto PLOGDAMAGE = CConfigValue<Config::BOOL>("debug:log_damage");
-
-    if (*PLOGDAMAGE)
-        LOG(Log::DEBUG, "Damage: Monitor {}", pMonitor->m_name);
-}
-
-void IHyprRenderer::damageBox(const CBox& box, bool skipFrameSchedule) {
-    for (auto const& m : State::monitorState()->monitors()) {
-        if (m->isMirror())
-            continue; // don't damage mirrors traditionally
-
-        if (!skipFrameSchedule) {
-            CBox damageBox = box.copy().translate(-m->m_position).scale(m->m_scale).round();
-            m->addDamage(damageBox);
-        }
-    }
-
-    static auto PLOGDAMAGE = CConfigValue<Config::BOOL>("debug:log_damage");
-
-    if (*PLOGDAMAGE)
-        LOG(Log::DEBUG, "Damage: Box: xy: {}, {} wh: {}, {}", box.x, box.y, box.w, box.h);
-}
-
-void IHyprRenderer::damageBox(const int& x, const int& y, const int& w, const int& h) {
-    CBox box = {x, y, w, h};
-    damageBox(box);
-}
-
-void IHyprRenderer::damageRegion(const CRegion& rg) {
-    rg.forEachRect([this](const auto& RECT) { damageBox(RECT.x1, RECT.y1, RECT.x2 - RECT.x1, RECT.y2 - RECT.y1); });
-}
-
-void IHyprRenderer::damageMirrorsWith(PHLMONITOR pMonitor, const CRegion& pRegion) {
-    for (auto const& mirror : pMonitor->m_mirrors) {
-        const auto monitor = mirror.lock();
-        if (!monitor)
-            continue;
-
-        // transform the damage here, so it won't get clipped by the monitor damage ring
-        CRegion transformed{pRegion};
-
-        // we want to transform to the same box as in CHyprOpenGLImpl::renderMirrored
-        double scale  = std::min(monitor->m_transformedSize.x / pMonitor->m_transformedSize.x, monitor->m_transformedSize.y / pMonitor->m_transformedSize.y);
-        CBox   monbox = {0, 0, pMonitor->m_transformedSize.x * scale, pMonitor->m_transformedSize.y * scale};
-        monbox.x      = (monitor->m_transformedSize.x - monbox.w) / 2;
-        monbox.y      = (monitor->m_transformedSize.y - monbox.h) / 2;
-
-        transformed.scale(scale);
-        transformed.translate(Vector2D(monbox.x, monbox.y));
-
-        monitor->addDamage(transformed);
-        monitor->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
-    }
-}
-
 void IHyprRenderer::renderDragIcon(CRenderContext& ctx, PHLMONITOR pMonitor, const Time::steady_tp& time) {
     PROTO::data->renderDND(ctx, pMonitor, time);
-}
-
-void IHyprRenderer::setCursorSurface(SP<Desktop::View::CWLSurface> surf, int hotspotX, int hotspotY, bool force) {
-    m_cursorHasSurface = surf && surf->resource();
-
-    m_lastCursorData.name     = "";
-    m_lastCursorData.surf     = surf;
-    m_lastCursorData.hotspotX = hotspotX;
-    m_lastCursorData.hotspotY = hotspotY;
-
-    if (m_cursorHidden && !force)
-        return;
-
-    Pointer::Cursor::mgr()->setCursorSurface(surf, {hotspotX, hotspotY});
-}
-
-void IHyprRenderer::setCursorFromName(const std::string& name, bool force) {
-    m_cursorHasSurface = true;
-
-    if (name == m_lastCursorData.name && !force)
-        return;
-
-    m_lastCursorData.name = name;
-
-    static auto getShapeOrDefault = [](std::string_view name) -> wpCursorShapeDeviceV1Shape {
-        const auto it = std::ranges::find(CURSOR_SHAPE_NAMES, name);
-
-        if (it == CURSOR_SHAPE_NAMES.end()) {
-            // clang-format off
-            static const auto overrites = std::unordered_map<std::string_view, wpCursorShapeDeviceV1Shape> {
-              {"top_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE},
-              {"bottom_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE},
-              {"left_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE},
-              {"right_side",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE},
-              {"top_left_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE},
-              {"bottom_left_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE},
-              {"top_right_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE},
-              {"bottom_right_corner",  WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE},
-            };
-            // clang-format on
-
-            if (overrites.contains(name))
-                return overrites.at(name);
-
-            return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-        }
-
-        return sc<wpCursorShapeDeviceV1Shape>(std::distance(CURSOR_SHAPE_NAMES.begin(), it));
-    };
-
-    const auto newShape = getShapeOrDefault(name);
-
-    if (newShape != m_lastCursorData.shape) {
-        m_lastCursorData.shapePrevious = m_lastCursorData.shape;
-        m_lastCursorData.switchedTimer.reset();
-    }
-
-    m_lastCursorData.shape = newShape;
-
-    m_lastCursorData.surf.reset();
-
-    if (m_cursorHidden && !force)
-        return;
-
-    Pointer::Cursor::mgr()->setCursorFromName(name);
-}
-
-void IHyprRenderer::ensureCursorRenderingMode() {
-    static auto PINVISIBLE     = CConfigValue<Config::BOOL>("cursor:invisible");
-    static auto PCURSORTIMEOUT = CConfigValue<Config::FLOAT>("cursor:inactive_timeout");
-    static auto PHIDEONTOUCH   = CConfigValue<Config::BOOL>("cursor:hide_on_touch");
-    static auto PHIDEONTABLET  = CConfigValue<Config::BOOL>("cursor:hide_on_tablet");
-    static auto PHIDEONKEY     = CConfigValue<Config::BOOL>("cursor:hide_on_key_press");
-
-    if (*PCURSORTIMEOUT <= 0)
-        m_cursorHiddenConditions.hiddenOnTimeout = false;
-    if (*PHIDEONTOUCH == 0)
-        m_cursorHiddenConditions.hiddenOnTouch = false;
-    if (*PHIDEONTABLET == 0)
-        m_cursorHiddenConditions.hiddenOnTablet = false;
-    if (*PHIDEONKEY == 0)
-        m_cursorHiddenConditions.hiddenOnKeyboard = false;
-
-    if (*PCURSORTIMEOUT > 0)
-        m_cursorHiddenConditions.hiddenOnTimeout = *PCURSORTIMEOUT < Input::mgr()->m_lastCursorMovement.getSeconds();
-
-    m_cursorHiddenByCondition =
-        m_cursorHiddenConditions.hiddenOnTimeout || m_cursorHiddenConditions.hiddenOnTouch || m_cursorHiddenConditions.hiddenOnTablet || m_cursorHiddenConditions.hiddenOnKeyboard;
-
-    const bool HIDE = m_cursorHiddenByCondition || (*PINVISIBLE != 0) || PROTO::inputCapture->isCaptured();
-
-    if (HIDE == m_cursorHidden)
-        return;
-
-    if (HIDE)
-        LOG(Log::DEBUG, "Hiding the cursor (hl-mandated)");
-    else
-        LOG(Log::DEBUG, "Showing the cursor (hl-mandated)");
-
-    for (auto const& m : State::monitorState()->monitors()) {
-        if (!Pointer::mgr()->softwareLockedFor(m))
-            continue;
-
-        Pointer::mgr()->damageCursor(m, m->shouldSkipScheduleFrameOnMouseEvent());
-    }
-
-    setCursorHidden(HIDE);
-}
-
-void IHyprRenderer::setCursorHidden(bool hide) {
-
-    if (hide == m_cursorHidden)
-        return;
-
-    m_cursorHidden = hide;
-
-    if (hide) {
-        Pointer::mgr()->resetCursorImage();
-        return;
-    }
-
-    if (m_lastCursorData.surf.has_value())
-        setCursorSurface(m_lastCursorData.surf.value(), m_lastCursorData.hotspotX, m_lastCursorData.hotspotY, true);
-    else if (!m_lastCursorData.name.empty())
-        setCursorFromName(m_lastCursorData.name, true);
-    else
-        setCursorFromName("left_ptr", true);
 }
 
 SP<ITexture> IHyprRenderer::screencopyDeniedTexture() const {
@@ -3164,25 +2415,12 @@ uint IHyprRenderer::failedAssetsCount() const {
     return m_failedAssetsNo;
 }
 
-const IHyprRenderer::SCursorData& IHyprRenderer::lastCursorData() const {
-    return m_lastCursorData;
-}
-
-void IHyprRenderer::forgetCursorSurface(const Desktop::View::CWLSurface* surf) {
-    if (m_lastCursorData.surf && m_lastCursorData.surf->get() == surf)
-        m_lastCursorData.surf.reset();
-}
-
 void IHyprRenderer::requestScreenShaderReload() {
     m_reloadScreenShader = true;
 }
 
 bool IHyprRenderer::consumeScreenShaderReload() {
     return std::exchange(m_reloadScreenShader, false);
-}
-
-bool IHyprRenderer::shouldRenderCursor() {
-    return !m_cursorHidden && m_cursorHasSurface;
 }
 
 static int handleCrashLoop(void* data) {
@@ -3297,7 +2535,7 @@ SP<IFramebuffer> IHyprRenderer::makeSnapshotFB(PHLWINDOW pWindow, eSceneMode mod
     if (!PMONITOR || !PMONITOR->m_output || PMONITOR->m_pixelSize.x <= 0 || PMONITOR->m_pixelSize.y <= 0)
         return nullptr;
 
-    if (!WORKSPACE && !shouldRenderWindow(pWindow))
+    if (!WORKSPACE && !pWindow->presentation().visible())
         return nullptr; // ignore, window is not being rendered
 
     LOG(Log::DEBUG, "renderer: making a snapshot of {:x}", rc<uintptr_t>(pWindow.get()));

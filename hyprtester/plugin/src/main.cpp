@@ -12,6 +12,7 @@
 #define private   public
 #define protected public
 #include <src/render/Renderer.hpp>
+#include <src/output/Damage.hpp>
 #include <src/render/SceneResources.hpp>
 #include <src/output/MonitorResources.hpp>
 #include <src/input/InputManager.hpp>
@@ -313,7 +314,7 @@ static SDispatchResult armCursorRender(const std::string& name, int pixels) {
         RECORDING->complete = true;
         RECORDING->result   = probeCursorRender(event.context->get(), MONITOR, pixels);
     });
-    Render::renderer()->damageMonitor(MONITOR);
+    Monitor::Damage::monitor(MONITOR);
     MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
     return {};
 }
@@ -769,11 +770,11 @@ static SDispatchResult armPopupOpacity(const std::string& cls, float parentFade,
                 probePopupOpacity(event.context->get(), WINDOW, parentFade, popupOnly ? Render::RENDER_PASS_POPUP : Render::RENDER_PASS_ALL, redirected, presentationMode, ready);
             RECORDING->complete = ready;
             if (const auto MONITOR = WINDOW->m_monitor.lock(); !ready && MONITOR) {
-                Render::renderer()->damageMonitor(MONITOR);
+                Monitor::Damage::monitor(MONITOR);
                 MONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_DAMAGE);
             }
         });
-    Render::renderer()->damageMonitor(WINDOW->m_monitor.lock());
+    Monitor::Damage::monitor(WINDOW->m_monitor.lock());
     return {};
 }
 
@@ -830,7 +831,7 @@ static SDispatchResult armWorkspacePopups(const std::string& cls, bool focused) 
             SDispatchResult{} :
             SDispatchResult{.success = false, .error = std::format("Expected parent and both popups exactly once, got {}/{}/{}", counts[0], counts[1], counts[2])};
     });
-    Render::renderer()->damageMonitor(WINDOW->m_monitor.lock());
+    Monitor::Damage::monitor(WINDOW->m_monitor.lock());
     return {};
 }
 

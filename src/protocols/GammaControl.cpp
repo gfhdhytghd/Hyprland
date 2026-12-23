@@ -4,7 +4,7 @@
 #include <unistd.h>
 #include "../output/Monitor.hpp"
 #include "../protocols/core/Output.hpp"
-#include "../render/Renderer.hpp"
+#include "../output/Damage.hpp"
 using namespace Hyprutils::OS;
 
 CGammaControl::CGammaControl(SP<CZwlrGammaControlV1> resource_, wl_resource* output) : m_resource(resource_) {
@@ -134,7 +134,7 @@ void CGammaControl::applyToMonitor() {
         return;
     }
 
-    Render::renderer()->damageMonitor(m_monitor.lock());
+    Monitor::Damage::monitor(m_monitor.lock());
 }
 
 PHLMONITOR CGammaControl::getMonitor() {

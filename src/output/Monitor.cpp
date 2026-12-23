@@ -66,6 +66,10 @@
 #include "notification/NotificationOverlay.hpp"
 #include "MonitorFrameScheduler.hpp"
 #include "../desktop/view/window/Window.hpp"
+#include "Damage.hpp"
+#include "../desktop/view/LayerArrangement.hpp"
+#include "MonitorColorController.hpp"
+#include "../pointer/cursor/CursorVisibilityController.hpp"
 #include <hyprutils/memory/UniquePtr.hpp>
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
@@ -95,22 +99,23 @@ static void setOutputMaxBpc(TState& state, uint8_t maxBpc) {
 
 CMonitor::CMonitor(SP<Aquamarine::IOutput> output_) : m_name(output_->name), m_state(this), m_output(output_), m_imageDescription(getDefaultImageDescription()) {
     Animation::mgr()->createAnimation(0.f, m_specialFade, Config::animationTree()->getAnimationPropertyConfig("specialWorkspaceIn"), AVARDAMAGE_NONE);
-    m_specialFade->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_specialFade->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     Animation::mgr()->createAnimation(0.f, m_specialDim, Config::animationTree()->getAnimationPropertyConfig("specialWorkspaceIn"), AVARDAMAGE_NONE);
-    m_specialDim->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_specialDim->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     Animation::mgr()->createAnimation(0.f, m_specialBlur, Config::animationTree()->getAnimationPropertyConfig("specialWorkspaceIn"), AVARDAMAGE_NONE);
-    m_specialBlur->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_specialBlur->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     static auto PZOOMFACTOR = CConfigValue<Config::FLOAT>("cursor:zoom_factor");
     Animation::mgr()->createAnimation(*PZOOMFACTOR, m_cursorZoom, Config::animationTree()->getAnimationPropertyConfig("zoomFactor"), AVARDAMAGE_NONE);
-    m_cursorZoom->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_cursorZoom->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     Animation::mgr()->createAnimation(0.F, m_zoomAnimProgress, Config::animationTree()->getAnimationPropertyConfig("monitorAdded"), AVARDAMAGE_NONE);
-    m_zoomAnimProgress->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_zoomAnimProgress->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     Animation::mgr()->createAnimation(0.F, m_backgroundOpacity, Config::animationTree()->getAnimationPropertyConfig("monitorAdded"), AVARDAMAGE_NONE);
-    m_backgroundOpacity->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_backgroundOpacity->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
     Animation::mgr()->createAnimation(0.F, m_dpmsBlackOpacity, Config::animationTree()->getAnimationPropertyConfig("fadeDpms"), AVARDAMAGE_NONE);
-    m_dpmsBlackOpacity->setUpdateCallback([this](auto) { Render::renderer()->damageMonitor(m_self.lock()); });
+    m_dpmsBlackOpacity->setUpdateCallback([this](auto) { Monitor::Damage::monitor(m_self.lock()); });
 
     m_commitCoordinator = makeUnique<COutputCommitCoordinator>(this);
+    m_colorController   = makeUnique<CMonitorColorController>(this);
 
     // The reload's feedback recheck publishes the offer the reloaded settings give (see getAutoHDRImageDescription). Record it, so the next
     // frame compares against what the clients got.
@@ -203,7 +208,7 @@ void CMonitor::onConnect(bool noRule) {
                 if (!self)
                     return;
 
-                Render::renderer()->damageMonitor(self.lock());
+                Monitor::Damage::monitor(self.lock());
             });
         }
 
@@ -362,7 +367,7 @@ void CMonitor::onConnect(bool noRule) {
     if (!Desktop::focusState()->monitor()) // set the last monitor if it isn't set yet
         Desktop::focusState()->rawMonitorFocus(m_self.lock());
 
-    Render::renderer()->arrangeLayersForMonitor(m_id);
+    Desktop::View::arrangeLayersForMonitor(m_id);
     Layout::mgr()->recalculateMonitor(m_self.lock());
 
     // ensure VRR (will enable if necessary)
@@ -597,7 +602,7 @@ void CMonitor::onImageDescriptionChanged() {
         PROTO::colorManagement->onMonitorImageDescriptionChanged(m_self);
     m_blurFBDirty = true;
     // the output's colour transform changed, so everything already composited is stale
-    Render::renderer()->damageMonitor(m_self.lock());
+    Monitor::Damage::monitor(m_self.lock());
 }
 
 bool CMonitor::reloadICC() {
@@ -741,10 +746,8 @@ bool CMonitor::applyMonitorRule(Config::CMonitorRule&& pMonitorRule) {
     if (!m_output->state->state().degammaLut.empty())
         m_output->state->setDeGammaLut({});
     m_output->state->setCTM(Mat3x3::identity());
-    m_noShaderCTM = false;
-    m_noShaderCM  = false;
-    m_ctmUpdated  = true;
-    m_previousFSWindow.reset();
+    m_colorController->resetCTM();
+    m_colorController->markCTMDirty();
 
     if (m_forceSize.has_value())
         m_activeMonitorRule.m_resolution = m_forceSize.value();
@@ -1176,7 +1179,7 @@ bool CMonitor::shouldSkipScheduleFrameOnMouseEvent() {
 
     // skip scheduling extra frames for fullsreen apps with vrr
     const auto FULLSCREEN_WINDOW  = Fullscreen::controller()->getFullscreenWindow(m_self.lock());
-    const bool shouldRenderCursor = Render::renderer()->shouldRenderCursor();
+    const bool shouldRenderCursor = Pointer::Cursor::visibility()->shouldRender();
     const bool noBreak            = FULLSCREEN_WINDOW && (*PNOBREAK == 1 || (*PNOBREAK == 2 && FULLSCREEN_WINDOW->getContentType() == CONTENT_TYPE_GAME));
     const bool shouldSkip         = (!shouldRenderCursor || noBreak) && m_output->state->state().adaptiveSync;
 
@@ -1480,7 +1483,7 @@ void CMonitor::changeWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceChangeP
 
     pWorkspace->m_events.activeChanged.emit();
 
-    Render::renderer()->damageMonitor(m_self.lock());
+    Monitor::Damage::monitor(m_self.lock());
 
     Animation::Workspace::setFullscreenFadeAnimation(
         pWorkspace, Fullscreen::controller()->hasFullscreen(pWorkspace) ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
@@ -1518,7 +1521,7 @@ void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceCha
 
     setSpecialWorkspaceVisualState(!!pWorkspace);
 
-    Render::renderer()->damageMonitor(m_self.lock());
+    Monitor::Damage::monitor(m_self.lock());
 
     auto constraintGuard = Input::mgr()->pointerConstraints().suspend();
 
@@ -1576,7 +1579,7 @@ void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceCha
         PMONITOR->setSpecialWorkspaceVisualState(false);
         PMONITOR->m_activeSpecialWorkspace.reset();
         Layout::mgr()->recalculateMonitor(PMONITOR, Layout::CLayoutManager::RECALCULATE_MONITOR_REASON_TOGGLE_SPECIAL_WORKSPACE);
-        Render::renderer()->damageMonitor(PMONITOR);
+        Monitor::Damage::monitor(PMONITOR);
         if ((flag & WORKSPACE_CHANGE_NO_FOCUS) && (Desktop::focusState()->monitor() == PMONITOR && !isFocusedWindowPinnedOn(PMONITOR))) {
             // leave focus behind
             if (const auto PLAST = PMONITOR->m_activeWorkspace->getLastFocusedWindow(); PLAST)
@@ -1658,7 +1661,7 @@ void CMonitor::setSpecialWorkspace(const PHLWORKSPACE& pWorkspace, eWorkspaceCha
     IPC::Socket2::sock()->postEvent({"activespecial", std::format("{},{}", pWorkspace->addressableName(), m_name)});
     IPC::Socket2::sock()->postEvent({"activespecialv2", std::format("{},{},{}", pWorkspace->addressableName(), pWorkspace->displayName(), m_name)});
 
-    Render::renderer()->damageMonitor(m_self.lock());
+    Monitor::Damage::monitor(m_self.lock());
 
     Animation::Workspace::setFullscreenFadeAnimation(
         pWorkspace, Fullscreen::controller()->hasFullscreen(pWorkspace) ? Animation::Workspace::ANIMATION_TYPE_IN : Animation::Workspace::ANIMATION_TYPE_OUT);
@@ -1750,8 +1753,8 @@ void CMonitor::scheduleDone() {
 }
 
 void CMonitor::setCTM(const Mat3x3& ctm_) {
-    m_ctm        = ctm_;
-    m_ctmUpdated = true;
+    m_ctm = ctm_;
+    m_colorController->markCTMDirty();
     scheduleFrame(Aquamarine::IOutput::scheduleFrameReason::AQ_SCHEDULE_NEEDS_FRAME);
 }
 
@@ -1869,7 +1872,7 @@ uint32_t CMonitor::isSolitaryBlocked(bool full) {
         if (w == PCANDIDATE || !w->mapped() || !w->acceptsInput() || !w->alphaNonZero())
             continue;
 
-        if (w->m_workspace == PCANDIDATE->m_workspace && w->isFloating() && w->isAllowedOverFullscreen() && w->presentation().visibleOnMonitor(m_self.lock())) {
+        if (w->m_workspace == PCANDIDATE->m_workspace && w->isFloating() && w->isAllowedOverFullscreen() && w->presentation().intersectsMonitor(m_self.lock())) {
             reasons |= SC_FLOAT;
             if (!full)
                 return reasons;
@@ -2115,25 +2118,22 @@ bool CMonitor::attemptDirectScanout() {
     auto       PBUFFER    = PSURFACE->m_current.buffer.m_buffer;
 
     // Stage the candidate's signalling before testing or committing its first buffer.
-    const auto  previousMetadata    = m_output->state->state().hdrMetadata;
-    const bool  previousFromSurface = m_hdrMetadataFromSurface;
-    const auto  previousHDRWindow   = m_hdrMetadataWindow;
-    const auto  description         = scanoutDescription(PSURFACE);
-    const bool  fromSurface         = supportsHDR() && inHDR() && description->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ;
-    const auto  metadata            = selectHDRMetadata(m_imageDescription->value(), inHDR(), fromSurface ? description : PImageDescription{});
-    const bool  metadataChanged     = !hdrMetadataEqual(previousMetadata, metadata);
-    bool        scanoutCommitted    = false;
-    CScopeGuard rollbackMetadata    = {[this, previousMetadata, previousFromSurface, previousHDRWindow, &scanoutCommitted]() {
+    const auto  previousMetadata = m_output->state->state().hdrMetadata;
+    const auto  previousSource   = m_colorController->hdrMetadataSource();
+    const auto  description      = scanoutDescription(PSURFACE);
+    const bool  fromSurface      = supportsHDR() && inHDR() && description->value().transferFunction == CM_TRANSFER_FUNCTION_ST2084_PQ;
+    const auto  metadata         = selectHDRMetadata(m_imageDescription->value(), inHDR(), fromSurface ? description : PImageDescription{});
+    const bool  metadataChanged  = !hdrMetadataEqual(previousMetadata, metadata);
+    bool        scanoutCommitted = false;
+    CScopeGuard rollbackMetadata = {[this, previousMetadata, previousSource, &scanoutCommitted]() {
         if (scanoutCommitted)
             return;
         m_output->state->setHDRMetadata(previousMetadata);
-        m_hdrMetadataFromSurface = previousFromSurface;
-        m_hdrMetadataWindow      = previousHDRWindow;
+        m_colorController->setHDRMetadataSource(previousSource);
     }};
     if (metadataChanged)
         m_output->state->setHDRMetadata(metadata);
-    m_hdrMetadataFromSurface = fromSurface;
-    m_hdrMetadataWindow      = fromSurface ? PCANDIDATE : PHLWINDOW{};
+    m_colorController->setHDRMetadataSource({.fromSurface = fromSurface, .window = fromSurface ? PCANDIDATE : PHLWINDOW{}});
     // A CTM the renderer staged for this buffer (non_shader_cm) has to be submitted and tested with it, like the signalling.
     const bool signallingChanged = m_output->state->state().committed &
         (Aquamarine::COutputState::AQ_OUTPUT_STATE_HDR | Aquamarine::COutputState::AQ_OUTPUT_STATE_WCG | Aquamarine::COutputState::AQ_OUTPUT_STATE_CTM);
@@ -2307,7 +2307,7 @@ bool CMonitor::attemptDirectScanout() {
 void CMonitor::handleDSleave() {
     LOG(Log::DEBUG, "Left a direct scanout.");
     m_lastScanout.reset();
-    m_previousFSWindow.reset(); // recalc fs settings
+    m_colorController->invalidate(); // recalc fs settings
     m_directScanoutIsActive = false;
     clearScanoutCM();
 
@@ -2450,7 +2450,7 @@ void CMonitor::commitDPMSState(bool state) {
     }
 
     if (state)
-        Render::renderer()->damageMonitor(m_self.lock());
+        Monitor::Damage::monitor(m_self.lock());
 }
 
 void CMonitor::debugLastPresentation(const std::string& message) {
@@ -2459,7 +2459,7 @@ void CMonitor::debugLastPresentation(const std::string& message) {
 }
 
 void CMonitor::onCursorMovedOnMonitor() {
-    if (!m_tearingState.activelyTearing || !m_solitaryClient || !Render::renderer()->shouldRenderCursor())
+    if (!m_tearingState.activelyTearing || !m_solitaryClient || !Pointer::Cursor::visibility()->shouldRender())
         return;
 
     // submit a frame immediately. This will only update the cursor pos.
@@ -2882,7 +2882,7 @@ NColorManagement::SFullscreenCTMInputs CMonitor::fullscreenCTMInputs() {
 }
 
 bool CMonitor::doesNoShaderCM() {
-    return m_noShaderCM;
+    return m_colorController->noShaderCM();
 }
 
 static std::vector<uint16_t> resampleInterleavedToKms(const SVCGTTable16& t, size_t gammaSize) {
@@ -3069,7 +3069,7 @@ bool CMonitor::scanoutCMNeedsUpdate(SP<CWLSurfaceResource> surface) {
     const auto WANTED      = scanoutNeedsHardwareCM(DESCRIPTION) ? hardwareCMFor(DESCRIPTION->value()) : WP<SHardwareCM>{};
     if (!WANTED)
         return usesHardwareCM();
-    return !m_hardwareCM || m_ctmUpdated || m_hardwareCM->degamma != WANTED->degamma || m_hardwareCM->gamma != WANTED->gamma || m_hardwareCM->ctm != WANTED->ctm;
+    return !m_hardwareCM || m_colorController->ctmDirty() || m_hardwareCM->degamma != WANTED->degamma || m_hardwareCM->gamma != WANTED->gamma || m_hardwareCM->ctm != WANTED->ctm;
 }
 
 bool CMonitor::stageScanoutCM(const SImageDescription& source, bool& changed) {
@@ -3077,7 +3077,8 @@ bool CMonitor::stageScanoutCM(const SImageDescription& source, bool& changed) {
     const auto HARDWARE = hardwareCMFor(source);
     if (!HARDWARE)
         return false;
-    if (m_hardwareCM && m_hardwareCM->degamma == HARDWARE->degamma && m_hardwareCM->gamma == HARDWARE->gamma && m_hardwareCM->ctm == HARDWARE->ctm && !m_ctmUpdated)
+    if (m_hardwareCM && m_hardwareCM->degamma == HARDWARE->degamma && m_hardwareCM->gamma == HARDWARE->gamma && m_hardwareCM->ctm == HARDWARE->ctm &&
+        !m_colorController->ctmDirty())
         return true;
 
     changed = true;
@@ -3086,7 +3087,7 @@ bool CMonitor::stageScanoutCM(const SImageDescription& source, bool& changed) {
     m_hardwareCM = makeUnique<SHardwareCM>(*HARDWARE);
     applyColorLuts();
     m_output->state->setCTM(Mat3x3{m_hardwareCM->ctm});
-    m_ctmUpdated = false;
+    m_colorController->markCTMStaged();
     return true;
 }
 
@@ -3097,11 +3098,9 @@ void CMonitor::clearScanoutCM() {
     applyColorLuts();
     // Restore the composited CTM in the same commit as the LUTs, the renderer recomputes a non-shader CTM on its next pass.
     stageCTM(m_ctm);
-    const bool CURSOR_PLANE_CHANGED = m_noShaderCM;
-    m_noShaderCTM                   = false;
-    m_noShaderCM                    = false;
-    m_ctmUpdated                    = false;
-    m_previousFSWindow.reset();
+    const bool CURSOR_PLANE_CHANGED = m_colorController->noShaderCM();
+    m_colorController->resetCTM();
+    m_colorController->markCTMStaged();
     if (CURSOR_PLANE_CHANGED)
         Pointer::mgr()->onMonitorImageDescriptionChanged();
 }

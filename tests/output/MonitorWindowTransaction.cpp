@@ -43,6 +43,7 @@
 #include <pointer/PointerManager.hpp>
 #include <screenshare/ScreenshareManager.hpp>
 #include <helpers/cm/OutputEncoding.hpp>
+#include <output/MonitorColorController.hpp>
 #include <render/ElementRenderer.hpp>
 #include <render/Framebuffer.hpp>
 #include <render/Renderer.hpp>
@@ -109,9 +110,6 @@ class CTransactionTestOutput : public Aquamarine::IOutput {
 // Geometry application uses the real damage/decorations paths, but never draws.
 class CTransactionTestRenderer : public Render::IHyprRenderer {
   public:
-    // the colour state driver of renderMonitor, see COutputColorStateTest
-    using Render::IHyprRenderer::handleFullscreenSettings;
-
     eType type() override {
         return RT_GL;
     }
@@ -351,7 +349,6 @@ class CMonitorWindowTransactionTest : public ::testing::Test {
         Core::compositor()->m_sessionActive = false;
         EventLoop::mgr()                    = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
         Render::renderer()                  = makeUnique<CTransactionTestRenderer>();
-        wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 
         std::array<int, 2> sockets{-1, -1};
         ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets.data()), 0);
@@ -2117,7 +2114,7 @@ TEST_F(CMonitorWindowTransactionTest, IncomingWorkspaceAndBothTileSizesPublishTo
         commit(order == 1 ? second : first, {200, 300}, {200, 300});
         transaction.onPreRender();
         EXPECT_EQ(second->m_workspace, active);
-        EXPECT_FALSE(Render::renderer()->shouldRenderWindow(second, m_monitor));
+        EXPECT_FALSE(second->presentation().visibleOn(m_monitor));
         EXPECT_EQ(first->size(IGeometric::GEOMETRIC_CURRENT), Vector2D(400, 300));
         transaction.onPostRender();
 
@@ -2126,7 +2123,7 @@ TEST_F(CMonitorWindowTransactionTest, IncomingWorkspaceAndBothTileSizesPublishTo
         else
             commit(order == 1 ? first : second, {200, 300}, {200, 300});
         transaction.onPreRender();
-        EXPECT_TRUE(Render::renderer()->shouldRenderWindow(second, m_monitor));
+        EXPECT_TRUE(second->presentation().visibleOn(m_monitor));
         EXPECT_EQ(first->geometricBox(IGeometric::GEOMETRIC_CURRENT), firstGoal);
         EXPECT_EQ(second->geometricBox(IGeometric::GEOMETRIC_CURRENT), secondGoal);
         EXPECT_FLOAT_EQ(second->presentation().alphaValue(WINDOW_ALPHA_MOVE_FROM_WORKSPACE), 1.F);
@@ -2870,7 +2867,7 @@ TEST_F(CMonitorWindowTransactionTest, HeldFullscreenTransactionKeepsOneColorSour
     Desktop::windowState()->clear();
 }
 
-// The colour state of an output driven through the renderer's own transition, IHyprRenderer::handleFullscreenSettings, monitor rule
+// The colour state of an output driven through the renderer's own transition, CMonitorColorController::apply, monitor rule
 // application and the preferred-description request, on an output that can signal HDR. Direct scanout admission is the real
 // CMonitor::isDSBlocked. What needs KMS (the test and commit of a scanout buffer, its rollback) is not reachable without a DRM backend.
 class CColorTestBackend : public Aquamarine::IBackendImplementation {
@@ -3003,13 +3000,13 @@ class COutputColorStateTest : public CMonitorWindowTransactionTest {
     // with the cursor zoom renderMonitor samples first.
     void frame() {
         m_monitor->m_frameCursorZoom = m_monitor->m_cursorZoom->value();
-        sc<CTransactionTestRenderer&>(*Render::renderer()).handleFullscreenSettings(m_monitor);
+        m_monitor->m_colorController->apply();
     }
 
     // What IHyprRenderer::renderMonitor does with the colour state when admission rejects the candidate after a scanout.
     void rejectCandidate() {
         m_monitor->m_lastScanout.reset();
-        m_monitor->m_previousFSWindow.reset();
+        m_monitor->m_colorController->invalidate();
         frame();
     }
 
@@ -3090,9 +3087,9 @@ TEST_F(COutputColorStateTest, CoveredRootDoesNotDescribeTheSubmittedChild) {
     frame();
     EXPECT_EQ(m_monitor->fullscreenContentDescription(), OUTPUT); // the root still classifies the content, as at HEAD
     EXPECT_EQ(m_monitor->solitaryColorDescription(), P3);
-    EXPECT_TRUE(m_monitor->m_fullscreenCTMInputs.solitarySource);
-    EXPECT_EQ(m_monitor->m_fullscreenCTMInputs.source, P3->id());
-    EXPECT_TRUE(m_monitor->m_fullscreenCTMInputs.needsCM);
+    EXPECT_TRUE(m_monitor->m_colorController->fullscreenCTMInputs().solitarySource);
+    EXPECT_EQ(m_monitor->m_colorController->fullscreenCTMInputs().source, P3->id());
+    EXPECT_TRUE(m_monitor->m_colorController->fullscreenCTMInputs().needsCM);
     EXPECT_FALSE(m_monitor->doesNoShaderCM());
     // P3 values must not reach an sRGB sink unconverted: neither the CTM nor the display hardware converts them
     EXPECT_TRUE(cmBlocked());
@@ -3102,8 +3099,8 @@ TEST_F(COutputColorStateTest, CoveredRootDoesNotDescribeTheSubmittedChild) {
     present(CHILD, OUTPUT);
     frame();
     EXPECT_FALSE(cmBlocked());
-    EXPECT_FALSE(m_monitor->m_fullscreenCTMInputs.needsCM);
-    EXPECT_EQ(m_monitor->m_fullscreenCTMInputs.source, OUTPUT->id());
+    EXPECT_FALSE(m_monitor->m_colorController->fullscreenCTMInputs().needsCM);
+    EXPECT_EQ(m_monitor->m_colorController->fullscreenCTMInputs().source, OUTPUT->id());
 }
 
 // Second review, finding 2: the cursor zoom takes its software cursor lock after the colour state pass of the same frame. The bypass must
@@ -3122,7 +3119,7 @@ TEST_F(COutputColorStateTest, CursorZoomKeepsShaderCMOnItsFirstFrame) {
     ASSERT_FALSE(Pointer::mgr()->softwareLockedFor(m_monitor)); // renderMonitor locks only after this pass
     frame();
     EXPECT_FALSE(m_monitor->doesNoShaderCM());
-    EXPECT_FALSE(m_monitor->m_fullscreenCTMInputs.coversFrame);
+    EXPECT_FALSE(m_monitor->m_colorController->fullscreenCTMInputs().coversFrame);
 
     m_monitor->m_cursorZoom->setValueAndWarp(1.F);
     frame();
@@ -3176,9 +3173,8 @@ TEST_F(COutputColorStateTest, RejectedPQCandidateUsesTheOutputMetadata) {
 
     // the state CMonitor::attemptDirectScanout commits for an admitted PQ buffer
     const auto admit = [&] {
-        m_monitor->m_lastScanout            = m_window;
-        m_monitor->m_hdrMetadataFromSurface = true;
-        m_monitor->m_hdrMetadataWindow      = m_window;
+        m_monitor->m_lastScanout = m_window;
+        m_monitor->m_colorController->setHDRMetadataSource({.fromSurface = true, .window = m_window});
         m_monitor->m_output->state->setHDRMetadata(NColorManagement::selectHDRMetadata(m_monitor->m_imageDescription->value(), true, ADMITTED));
     };
     const auto SURFACE_METADATA = NColorManagement::selectHDRMetadata(m_monitor->m_imageDescription->value(), true, ADMITTED);
@@ -3198,7 +3194,7 @@ TEST_F(COutputColorStateTest, RejectedPQCandidateUsesTheOutputMetadata) {
 
         rejectCandidate();
         EXPECT_TRUE(NColorManagement::hdrMetadataEqual(staged(), OUTPUT_METADATA));
-        EXPECT_FALSE(m_monitor->m_hdrMetadataFromSurface);
+        EXPECT_FALSE(m_monitor->m_colorController->hdrMetadataSource().fromSurface);
 
         frame(); // and keeps it
         EXPECT_TRUE(NColorManagement::hdrMetadataEqual(staged(), OUTPUT_METADATA));
@@ -3213,13 +3209,13 @@ TEST_F(COutputColorStateTest, RejectedPQCandidateUsesTheOutputMetadata) {
     EXPECT_FALSE(cmBlocked());
     rejectCandidate();
     EXPECT_TRUE(NColorManagement::hdrMetadataEqual(staged(), SAME_MD));
-    EXPECT_TRUE(m_monitor->m_hdrMetadataFromSurface);
+    EXPECT_TRUE(m_monitor->m_colorController->hdrMetadataSource().fromSurface);
 
     // ... only while the frame shows nothing else
     m_monitor->m_cursorZoom->setValueAndWarp(2.F);
     frame();
     EXPECT_TRUE(NColorManagement::hdrMetadataEqual(staged(), OUTPUT_METADATA));
-    EXPECT_FALSE(m_monitor->m_hdrMetadataFromSurface);
+    EXPECT_FALSE(m_monitor->m_colorController->hdrMetadataSource().fromSurface);
 }
 
 // Second review, finding 5: auto HDR that only render:cm_enabled = false keeps from switching reports it once per monitor, and again
@@ -3374,7 +3370,7 @@ TEST_F(COutputColorStateTest, ConversionBypassFollowsTheZoomTheFrameSampled) {
     m_monitor->m_cursorZoom->setValueAndWarp(1.F);
     renderOnce();
     EXPECT_EQ(m_monitor->m_frameCursorZoom, 2.F);
-    EXPECT_FALSE(m_monitor->m_fullscreenCTMInputs.coversFrame);
+    EXPECT_FALSE(m_monitor->m_colorController->fullscreenCTMInputs().coversFrame);
     EXPECT_FALSE(m_monitor->doesNoShaderCM());
 
     // Zooming out during the pre-checks: the frame samples 1, so the bypass returns.
@@ -3382,7 +3378,7 @@ TEST_F(COutputColorStateTest, ConversionBypassFollowsTheZoomTheFrameSampled) {
     m_monitor->m_cursorZoom->setValueAndWarp(2.F);
     renderOnce();
     EXPECT_EQ(m_monitor->m_frameCursorZoom, 1.F);
-    EXPECT_TRUE(m_monitor->m_fullscreenCTMInputs.coversFrame);
+    EXPECT_TRUE(m_monitor->m_colorController->fullscreenCTMInputs().coversFrame);
     EXPECT_TRUE(m_monitor->doesNoShaderCM());
 }
 

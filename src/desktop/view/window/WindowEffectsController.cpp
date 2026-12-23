@@ -6,11 +6,11 @@
 #include "Window.hpp"
 #include "WindowPresentation.hpp"
 #include "../../../input/InputManager.hpp"
-#include "../../../render/Renderer.hpp"
 #include "../../../render/transformer/MotionBlurTransformer.hpp"
 #include "../../../render/transformer/TransformerList.hpp"
 #include "../../../render/transformer/WobbleTransformer.hpp"
 #include "../../../output/Monitor.hpp"
+#include "../../../output/Damage.hpp"
 
 using namespace Desktop::View;
 
@@ -47,7 +47,7 @@ void CWindowEffectsController::damageMotionBlur(bool allowStale) const {
 
     CBox damage = STATE->extents();
     damage.expand(4.F);
-    Render::renderer()->damageBox(damage);
+    Monitor::Damage::box(damage);
 }
 
 void CWindowEffectsController::recordMotionBlur(const CBox& previous, const CBox& current) {

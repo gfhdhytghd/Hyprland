@@ -1,4 +1,5 @@
 #include "MonitorResources.hpp"
+#include "Damage.hpp"
 #include "../screenshare/ScreenshareManager.hpp"
 #include "../helpers/cm/ColorManagement.hpp"
 #include "../render/Renderer.hpp"
@@ -60,7 +61,7 @@ void CMonitorResources::setImageDescription(NColorManagement::PImageDescription 
         m_mirrorTex->m_imageDescription = getMirrorTexImageDescription();
     // retagging leaves the old encoding in the cached blur and in undamaged work buffer regions (e.g. render:fp16_sdr_tf toggled at runtime)
     m_monitor->m_blurFBDirty = true;
-    Render::renderer()->damageMonitor(m_monitor.lock());
+    Monitor::Damage::monitor(m_monitor.lock());
     invalidateMirrorFB();
 }
 
@@ -206,7 +207,7 @@ void CMonitorResources::enableMirror() {
     m_monitor->m_blurFBDirty        = true;
     invalidateMirrorFB();
     // The capture FB switches to this texture's encoding and needs a full copy.
-    Render::renderer()->damageMonitor(m_monitor.lock());
+    Monitor::Damage::monitor(m_monitor.lock());
 }
 
 void CMonitorResources::disableMirror() {
@@ -215,7 +216,7 @@ void CMonitorResources::disableMirror() {
     m_monitor->m_blurFBDirty = true;
     m_mirrorTex.reset();
     invalidateMirrorFB();
-    Render::renderer()->damageMonitor(m_monitor.lock());
+    Monitor::Damage::monitor(m_monitor.lock());
 }
 
 void CMonitorResources::refreshBlurFB() {

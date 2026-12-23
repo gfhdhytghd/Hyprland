@@ -460,7 +460,6 @@ void CDMABUFBufferTest::setUpRenderer() {
     ASSERT_TRUE(Core::compositor()->m_aqBackend);
     EventLoop::mgr()   = makeUnique<EventLoop::CEventLoopManager>(m_display.get(), Core::compositor()->m_wlEventLoop);
     Render::renderer() = makeRenderer();
-    wl_event_source_timer_update(Render::renderer()->m_cursorTicker, 0);
 }
 
 void CDMABUFBufferTest::TearDown() {

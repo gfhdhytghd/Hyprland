@@ -12,6 +12,7 @@
 #include "../OpenGL.hpp"
 #include "../Renderer.hpp"
 #include "../pass/ClearPassElement.hpp"
+#include "../../output/Damage.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -227,7 +228,7 @@ bool CWobbleTransformer::tick() {
 void CWobbleTransformer::damageCurrent() const {
     const auto PWINDOW = m_window.lock();
     if (PWINDOW)
-        Render::renderer()->damageWindow(PWINDOW);
+        Monitor::Damage::window(PWINDOW);
 }
 
 void CWobbleTransformer::scheduleFrame() const {

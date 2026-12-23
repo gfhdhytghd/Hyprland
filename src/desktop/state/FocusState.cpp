@@ -4,7 +4,6 @@
 #include "../view/window/Window.hpp"
 #include "../view/window/WindowPresentation.hpp"
 #include "../view/WLSurface.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../ipc/s2/S2.hpp"
 #include "../../input/InputManager.hpp"
 #include "../../seat/SeatManager.hpp"
@@ -14,6 +13,8 @@
 #include "../../layout/target/WindowTarget.hpp"
 #include "../../event/EventBus.hpp"
 #include "../../workspace/query/Query.hpp"
+#include "../../output/Damage.hpp"
+#include "../../output/Monitor.hpp"
 
 using namespace Desktop;
 
@@ -58,7 +59,7 @@ static SFullscreenWorkspaceFocusResult onFullscreenWorkspaceFocusWindow(PHLWINDO
         pWindow->fullscreenPolicy().setAllowedOverFullscreen(true);
         pWindow->updateFullscreenInputState();
         Animation::Workspace::setFullscreenFloatingFade(pWindow, 1.F);
-        Render::renderer()->damageWindow(pWindow);
+        Monitor::Damage::window(pWindow);
         return {};
     }
 

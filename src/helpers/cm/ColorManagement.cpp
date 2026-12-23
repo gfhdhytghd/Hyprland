@@ -3,7 +3,6 @@
 #include "../../macros.hpp"
 #include "../Color.hpp"
 #include "../TransferFunction.hpp"
-#include "../../render/Renderer.hpp"
 #include "render/types.hpp"
 #include <unordered_map>
 #include <numeric>

@@ -3,13 +3,13 @@
 #include "../config/ConfigValue.hpp"
 #include "../protocols/FractionalScale.hpp"
 #include "../protocols/SessionLock.hpp"
-#include "../render/Renderer.hpp"
 #include "../desktop/state/FocusState.hpp"
 #include "../desktop/view/SessionLock.hpp"
 #include "../seat/SeatManager.hpp"
 #include "../input/InputManager.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../state/MonitorState.hpp"
+#include "../output/Damage.hpp"
 #include <algorithm>
 #include <ranges>
 
@@ -31,7 +31,7 @@ SSessionLockSurface::SSessionLockSurface(SP<CSessionLockSurface> surface_) : sur
         const auto PMONITOR = State::monitorState()->query().id(iMonitorID).run();
 
         if (PMONITOR)
-            Render::renderer()->damageMonitor(PMONITOR);
+            Monitor::Damage::monitor(PMONITOR);
     });
 
     listeners.destroy = surface_->m_events.destroy.listen([this] {
@@ -48,7 +48,7 @@ SSessionLockSurface::SSessionLockSurface(SP<CSessionLockSurface> surface_) : sur
             Input::mgr()->simulateMouseMovement();
 
         if (PMONITOR)
-            Render::renderer()->damageMonitor(PMONITOR);
+            Monitor::Damage::monitor(PMONITOR);
     });
 }
 
@@ -99,7 +99,7 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
         Input::mgr()->refocus();
 
         for (auto const& m : State::monitorState()->monitors())
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
     });
 
     m_sessionLock->listeners.destroy = pLock->m_events.destroyed.listen([this] {
@@ -107,7 +107,7 @@ void CSessionLockManager::onNewSessionLock(SP<CSessionLock> pLock) {
         Desktop::focusState()->rawSurfaceFocus(nullptr);
 
         for (auto const& m : State::monitorState()->monitors())
-            Render::renderer()->damageMonitor(m);
+            Monitor::Damage::monitor(m);
     });
 
     m_events.lock.emit();
@@ -242,7 +242,7 @@ void CSessionLockManager::forceUnlock() {
 
     Desktop::focusState()->rawSurfaceFocus(nullptr);
     for (auto const& m : State::monitorState()->monitors())
-        Render::renderer()->damageMonitor(m);
+        Monitor::Damage::monitor(m);
 
     Input::mgr()->refocus();
 }

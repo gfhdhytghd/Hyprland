@@ -10,11 +10,11 @@
 #include "../fullscreen/FullscreenPresentation.hpp"
 #include "../eventLoop/EventLoopManager.hpp"
 #include "../protocols/core/Compositor.hpp"
-#include "../render/Renderer.hpp"
 #include "../workspace/HLWorkspace.hpp"
 #include "../config/ConfigValue.hpp"
 #include "../config/shared/Types.hpp"
 #include "../layout/LayoutManager.hpp"
+#include "Damage.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -35,8 +35,8 @@ static void releaseFullscreen(std::vector<SP<Fullscreen::SFullscreenPresentation
 
         WORKSPACE->m_fullscreenPresentation.reset();
         Animation::Workspace::applyFullscreenFade(WORKSPACE);
-        if (Render::renderer() && WORKSPACE->m_monitor)
-            Render::renderer()->damageMonitor(WORKSPACE->m_monitor.lock());
+        if (WORKSPACE->m_monitor)
+            Monitor::Damage::monitor(WORKSPACE->m_monitor.lock());
     }
 }
 

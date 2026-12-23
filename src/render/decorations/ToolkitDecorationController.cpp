@@ -17,7 +17,6 @@
 #include "../../hyprtoolkit/Host.hpp"
 #include "../../sessionLock/SessionLockManager.hpp"
 #include "../OpenGL.hpp"
-#include "../Renderer.hpp"
 
 using namespace Toolkit;
 
@@ -119,7 +118,7 @@ void CDecorationController::renderFor(PHLMONITOR monitor) {
 
     for (const auto& deco : liveDecorations()) {
         const auto WINDOW = deco->window();
-        if (!WINDOW || !Render::renderer()->shouldRenderWindow(WINDOW, monitor))
+        if (!WINDOW || !WINDOW->presentation().visibleOn(monitor))
             continue;
 
         deco->renderIfNeeded();

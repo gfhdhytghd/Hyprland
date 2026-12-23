@@ -69,6 +69,8 @@
 #include "init/Managers.hpp"
 #include "render/decorations/ToolkitDecorationController.hpp"
 #include "desktop/view/window/Window.hpp"
+#include "output/Damage.hpp"
+#include "pointer/cursor/CursorVisibilityController.hpp"
 
 #include <hyprutils/string/String.hpp>
 #include <hyprutils/string/VarList2.hpp>
@@ -547,7 +549,7 @@ void CCompositor::initAllSignals() {
 
                 for (auto const& m : State::monitorState()->monitors()) {
                     m->m_activeMonitorRule = {}; // rules were lost
-                    Render::renderer()->damageMonitor(m);
+                    Monitor::Damage::monitor(m);
                 }
 
                 Config::monitorRuleMgr()->scheduleReload();
@@ -720,7 +722,7 @@ void CCompositor::startCompositor() {
 
     LOG(Log::DEBUG, "Running on WAYLAND_DISPLAY: {}", m_wlDisplaySocket);
 
-    Render::renderer()->setCursorFromName("left_ptr");
+    Pointer::Cursor::visibility()->requestFromName("left_ptr");
 
 #ifdef USES_SYSTEMD
     if (NSystemd::sdBooted() > 0) {

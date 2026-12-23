@@ -11,7 +11,6 @@
 #include "../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../output/Monitor.hpp"
 #include "../../output/MonitorWindowTransaction.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../desktop/state/FloatState.hpp"
 #include "../../desktop/state/FocusState.hpp"
 #include "../../state/MonitorState.hpp"
@@ -21,6 +20,7 @@
 #include "../../desktop/view/Group.hpp"
 #include "../../input/InputManager.hpp"
 #include "../../helpers/math/Expression.hpp"
+#include "../../output/Damage.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 
@@ -57,8 +57,8 @@ void CWindowTarget::updatePos(uint8_t flags) {
         return window()->grouping().group() ? window()->grouping().group()->current() : window();
     };
 
-    Render::renderer()->damageWindow(m_window.lock());
-    CScopeGuard x([this] { Render::renderer()->damageWindow(m_window.lock()); });
+    Monitor::Damage::window(m_window.lock());
+    CScopeGuard x([this] { Monitor::Damage::window(m_window.lock()); });
 
     if (!m_space || !m_space->workspace())
         return;
@@ -142,7 +142,7 @@ void CWindowTarget::updatePos(uint8_t flags) {
 
     /* Non-Fs Tiled Windows */
 
-    Render::renderer()->damageWindow(window());
+    Monitor::Damage::window(window());
 
     const auto VISUAL_BOX = visualAllocation(m_window.lock());
     auto       calcPos    = VISUAL_BOX.pos();
@@ -476,7 +476,7 @@ void CWindowTarget::sendWindowSize(bool force) {
 }
 
 void CWindowTarget::damageEntire() {
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 }
 
 void CWindowTarget::warpPositionSize() {

@@ -6,7 +6,7 @@
 #include "../protocols/core/Compositor.hpp"
 #include "../output/Monitor.hpp"
 #include "../state/MonitorState.hpp"
-#include "../render/Renderer.hpp"
+#include "../output/Damage.hpp"
 
 CInputPopup::CInputPopup(SP<CInputMethodPopupV2> popup_) : m_popup(popup_) {
     m_listeners.commit  = popup_->m_events.commit.listen([this] { onCommit(); });
@@ -30,7 +30,7 @@ void CInputPopup::onDestroy() {
     // The protocol popup may already be expiring, and its owner may have lost focus.
     // Damage the last known location before removing the solitary blocker.
     if (!m_lastBoxGlobal.empty())
-        Render::renderer()->damageBox(m_lastBoxGlobal);
+        Monitor::Damage::box(m_lastBoxGlobal);
 
     Input::mgr()->m_relay.removePopup(this);
 }
@@ -67,7 +67,7 @@ void CInputPopup::damageEntire() {
         return;
     }
     CBox box = globalBox();
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 }
 
 void CInputPopup::damageSurface() {
@@ -79,7 +79,7 @@ void CInputPopup::damageSurface() {
     }
 
     Vector2D pos = globalBox().pos();
-    Render::renderer()->damageSurface(m_surface->resource(), pos.x, pos.y);
+    Monitor::Damage::surface(m_surface->resource(), pos.x, pos.y);
 }
 
 void CInputPopup::updateBox() {

@@ -45,6 +45,7 @@ namespace Monitor {
     class CMonitorResources;
     class CMonitorFrameScheduler;
     class COutputCommitCoordinator;
+    class CMonitorColorController;
     class CMonitorWindowTransaction;
     class CMonitor;
 
@@ -160,6 +161,7 @@ namespace Monitor {
 
         UP<CMonitorFrameScheduler>     m_frameScheduler;
         UP<COutputCommitCoordinator>   m_commitCoordinator;
+        UP<CMonitorColorController>    m_colorController;
         UP<CMonitorWindowTransaction>  m_windowTransaction;
 
         // mirroring
@@ -167,8 +169,7 @@ namespace Monitor {
         std::vector<PHLMONITORREF> m_mirrors;
 
         // ctm
-        Mat3x3 m_ctm        = Mat3x3::identity();
-        bool   m_ctmUpdated = false;
+        Mat3x3 m_ctm = Mat3x3::identity();
 
         // for tearing
         PHLWINDOWREF m_solitaryClient;
@@ -414,26 +415,18 @@ namespace Monitor {
         /// Can do CM without shader (forDSmode ? check output image description : check workbuffer image description)
         bool canNoShaderCM(bool forDSmode = false);
         /// Whether the KMS CTM alone converts source pixels to the target encoding
-        bool                                   ctmConvertsTo(const NColorManagement::PImageDescription& source, const NColorManagement::PImageDescription& target);
-        bool                                   doesNoShaderCM();
+        bool                                ctmConvertsTo(const NColorManagement::PImageDescription& source, const NColorManagement::PImageDescription& target);
+        bool                                doesNoShaderCM();
 
-        bool                                   m_enabled = false;
+        bool                                m_enabled = false;
 
-        PHLWINDOWREF                           m_previousFSWindow;
-        PHLWINDOWREF                           m_autoHDRWindow; // the fullscreen window auto HDR offers its HDR description to
-        std::optional<NCMType::eCMType>        m_autoHDROffer;  // ... and the preset it offers
-        NColorManagement::SFullscreenCTMInputs m_fullscreenCTMInputs;
-        bool                                   m_needsHDRupdate         = false;
-        bool                                   m_hdrMetadataFromSurface = false;
-        PHLWINDOWREF                           m_hdrMetadataWindow;
+        PHLWINDOWREF                        m_autoHDRWindow; // the fullscreen window auto HDR offers its HDR description to
+        std::optional<NCMType::eCMType>     m_autoHDROffer;  // ... and the preset it offers
 
-        NColorManagement::PImageDescription    m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
-        bool                                   m_noShaderCTM      = false; // sets drm CTM, restore needed
-        NColorManagement::PImageDescription    m_fullscreenCTMSource;      // source description the staged fullscreen CTM converts from
-        bool                                   m_noShaderCM = false;       // the drm CTM performs the CM, shaders skip it
+        NColorManagement::PImageDescription m_imageDescription = NColorManagement::CImageDescription::from(NColorManagement::SImageDescription{});
 
-        bool                                   m_blurFBDirty        = true;
-        bool                                   m_blurFBShouldRender = false;
+        bool                                m_blurFBDirty        = true;
+        bool                                m_blurFBShouldRender = false;
 
         // For the list lookup
 

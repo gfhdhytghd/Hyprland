@@ -1,11 +1,11 @@
 #include "FloatGesture.hpp"
 
-#include "../../../render/Renderer.hpp"
 #include "../../../desktop/state/FocusState.hpp"
 #include "../../../desktop/view/window/Window.hpp"
 #include "../../../render/decorations/DecorationPositioner.hpp"
 #include "../../../layout/LayoutManager.hpp"
 #include "../../../layout/target/WindowTarget.hpp"
+#include "../../../output/Damage.hpp"
 
 constexpr const float MAX_DISTANCE = 250.F;
 
@@ -58,7 +58,7 @@ void CFloatTrackpadGesture::update(const ITrackpadGesture::STrackpadGestureUpdat
     if (!m_window)
         return;
 
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 
     m_lastDelta += distance(e);
 
@@ -69,7 +69,7 @@ void CFloatTrackpadGesture::update(const ITrackpadGesture::STrackpadGestureUpdat
 
     Render::decorationPositioner()->onWindowUpdate(m_window.lock());
 
-    Render::renderer()->damageWindow(m_window.lock());
+    Monitor::Damage::window(m_window.lock());
 }
 
 void CFloatTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {
@@ -80,7 +80,7 @@ void CFloatTrackpadGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) 
 
     if (COMPLETION < 0.2F) {
         // revert the animation
-        Render::renderer()->damageWindow(m_window.lock());
+        Monitor::Damage::window(m_window.lock());
         Layout::mgr()->changeFloatingMode(m_window->layoutTarget());
         return;
     }

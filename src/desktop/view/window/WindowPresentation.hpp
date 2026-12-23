@@ -86,7 +86,9 @@ namespace Desktop::View {
         Math::SCornerRadii                                surfaceRounding(); // rounding(), without the corners covered by decorations inside the border
         float                                             roundingPower();
         bool                                              isInCurvedCorner(double x, double y);
-        bool                                              visibleOnMonitor(PHLMONITOR monitor);
+        bool                                              intersectsMonitor(PHLMONITOR monitor);
+        bool                                              visibleOn(PHLMONITOR pMonitor) const; // presented on the monitor right now, including animations
+        bool                                              visible() const;                      // presented anywhere. Coarser than visibleOn: no geometry or alpha checks
 
         float                                             dimPercent() const;
         void                                              setDimPercent(float percent);

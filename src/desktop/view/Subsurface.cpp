@@ -5,9 +5,11 @@
 #include "../../config/ConfigValue.hpp"
 #include "../../protocols/core/Compositor.hpp"
 #include "../../protocols/core/Subcompositor.hpp"
-#include "../../render/Renderer.hpp"
 #include "../../input/InputManager.hpp"
 #include "../../output/Monitor.hpp"
+#include "window/WindowPresentation.hpp"
+#include "../../output/Damage.hpp"
+#include "LayerSurface.hpp"
 
 using namespace Desktop;
 using namespace Desktop::View;
@@ -106,7 +108,7 @@ bool CSubsurface::mapped() const {
 bool CSubsurface::focusAvailable() const {
     if (!m_windowParent.expired()) {
         const auto WINDOW = m_windowParent.lock();
-        return WINDOW->mapped() && WINDOW->acceptsInput() && Render::renderer()->shouldRenderWindow(WINDOW);
+        return WINDOW->mapped() && WINDOW->acceptsInput() && WINDOW->presentation().visible();
     }
     if (m_popupParent)
         return m_popupParent->mapped() && m_popupParent->acceptsInput();
@@ -179,7 +181,7 @@ void CSubsurface::checkSiblingDamage() {
             continue;
 
         const auto COORDS = n->coordsGlobal();
-        Render::renderer()->damageSurface(n->wlSurface()->resource(), COORDS.x, COORDS.y, SCALE);
+        Monitor::Damage::surface(n->wlSurface()->resource(), COORDS.x, COORDS.y, SCALE);
     }
 }
 
@@ -197,14 +199,14 @@ void CSubsurface::recheckDamageForSubsurfaces(int depth) {
         if (!GEOMETRYUNCHANGED) {
             // damage the old area to clear stale pixels
             if (n->m_hasLastRecheckGeometry)
-                Render::renderer()->damageBox(CBox{n->m_lastRecheckGlobalPos, n->m_lastRecheckGlobalSize}.expand(4));
+                Monitor::Damage::box(CBox{n->m_lastRecheckGlobalPos, n->m_lastRecheckGlobalSize}.expand(4));
 
             n->m_lastRecheckGlobalPos   = COORDS;
             n->m_lastRecheckGlobalSize  = SIZE;
             n->m_hasLastRecheckGeometry = true;
 
             // damage the new area
-            Render::renderer()->damageBox(CBox{COORDS, SIZE}.expand(4));
+            Monitor::Damage::box(CBox{COORDS, SIZE}.expand(4));
         }
 
         // recurse into children to handle nested subsurface trees
@@ -228,7 +230,7 @@ void CSubsurface::onCommit() {
     // damageSurface consumes damage, so snapshot it for the tearing check below
     const bool HADDAMAGE = !m_wlSurface->resource()->m_current.damage.empty() || !m_wlSurface->resource()->m_current.bufferDamage.empty();
 
-    Render::renderer()->damageSurface(m_wlSurface->resource(), COORDS.x, COORDS.y);
+    Monitor::Damage::surface(m_wlSurface->resource(), COORDS.x, COORDS.y);
 
     if (m_popupParent && !m_popupParent->inert() && m_popupParent->wlSurface())
         m_popupParent->recheckTree();
@@ -287,7 +289,7 @@ void CSubsurface::onMap() {
     const auto COORDS = coordsGlobal();
     CBox       box{COORDS, m_lastSize};
     box.expand(4);
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 
     if (!m_windowParent.expired())
         m_windowParent->updateSurfaceScaleTransformDetails();
@@ -320,7 +322,7 @@ void CSubsurface::damageLastArea() {
 
     CBox           box{COORDS, m_lastSize};
     box.expand(4);
-    Render::renderer()->damageBox(box);
+    Monitor::Damage::box(box);
 }
 
 Vector2D CSubsurface::coordsRelativeToParent() const {

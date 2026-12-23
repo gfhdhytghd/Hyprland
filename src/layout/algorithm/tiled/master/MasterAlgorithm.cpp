@@ -7,17 +7,17 @@
 #include "../../../target/WindowTarget.hpp"
 
 #include "../../../../config/ConfigValue.hpp"
-#include "../../../../config/shared/actions/ConfigActions.hpp"
+#include "../../../../actions/Actions.hpp"
 #include "../../../../config/shared/workspace/WorkspaceRuleManager.hpp"
 #include "../../../../desktop/state/FocusState.hpp"
 #include "../../../../desktop/state/WindowState.hpp"
 #include "../../../../output/Monitor.hpp"
 #include "../../../../pointer/PointerController.hpp"
-#include "../../../../render/Renderer.hpp"
 #include "../../../../state/MonitorState.hpp"
 #include "../../../../fullscreen/FullscreenController.hpp"
 #include "../../../../fullscreen/handler/FullscreenHandler.hpp"
 #include "../../../../desktop/view/window/Window.hpp"
+#include "../../../../output/Damage.hpp"
 
 #include <hyprutils/utils/ScopeGuard.hpp>
 #include <hyprutils/string/VarList2.hpp>
@@ -666,7 +666,7 @@ Config::ErrorResult CMasterAlgorithm::layoutMsg(const std::string_view& sv) {
             return noTarget("no window");
 
         if (PWINDOW->layoutTarget()->floating()) {
-            Config::Actions::swapNext(true);
+            Actions::swapNext(true);
             return {};
         }
 
@@ -683,7 +683,7 @@ Config::ErrorResult CMasterAlgorithm::layoutMsg(const std::string_view& sv) {
             return noTarget("no window");
 
         if (PWINDOW->layoutTarget()->floating()) {
-            Config::Actions::swapNext(false);
+            Actions::swapNext(false);
             return {};
         }
 
@@ -1040,7 +1040,7 @@ void CMasterAlgorithm::calculateWorkspace() {
         return;
 
     Hyprutils::Utils::CScopeGuard x([this] {
-        Render::renderer()->damageMonitor(m_parent->space()->workspace()->m_monitor.lock());
+        Monitor::Damage::monitor(m_parent->space()->workspace()->m_monitor.lock());
 
         if (!m_forceWarps)
             return;

@@ -21,6 +21,7 @@
 #include "../fullscreen/FullscreenController.hpp"
 #include "../desktop/state/WindowState.hpp"
 #include "../desktop/state/LayerState.hpp"
+#include "../output/Damage.hpp"
 #include <hyprutils/math/Region.hpp>
 #include <hyprgraphics/egl/Egl.hpp>
 #include <hyprland-workspace-image-capture-source-v1.hpp>
@@ -140,7 +141,7 @@ eScreenshareError CScreenshareFrame::share(SP<IHLBuffer> buffer, const CRegion& 
         const auto PMONITOR = m_session->monitor();
         if (PMONITOR)
             PMONITOR->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_NEEDS_FRAME);
-        Render::renderer()->damageMonitor(PMONITOR);
+        Monitor::Damage::monitor(PMONITOR);
     }
 
     // TODO: add a damage ring for output damage since last shared frame
@@ -306,7 +307,7 @@ void CScreenshareFrame::renderMonitor(Render::CRenderContext& ctx) {
         if (!w->m_ruleApplicator->noScreenShare().valueOrDefault())
             continue;
 
-        if (!Render::renderer()->shouldRenderWindow(w, PMONITOR))
+        if (!w->presentation().visibleOn(PMONITOR))
             continue;
 
         if (w->isHidden())
@@ -372,7 +373,7 @@ void CScreenshareFrame::renderWindow(Render::CRenderContext& ctx) {
     ctx.m_data.transformDamage = false;
     Render::renderer()->setViewport(0, 0, m_bufferSize.x, m_bufferSize.y);
 
-    ctx.m_blockSurfaceFeedback = Render::renderer()->shouldRenderWindow(PWINDOW); // block the feedback to avoid spamming the surface if it's visible
+    ctx.m_blockSurfaceFeedback = PWINDOW->presentation().visible(); // block the feedback to avoid spamming the surface if it's visible
     Render::renderer()->renderWindow(ctx, PWINDOW, PMONITOR, PWINDOW->presentation().renderPresentation(nullptr), NOW, false, Render::RENDER_PASS_ALL, true, true);
 
     if (!m_overlayCursor)
