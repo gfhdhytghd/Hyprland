@@ -288,6 +288,37 @@ TEST_F(CSurfaceCommitTest, DesyncedSubsurfaceOfSynchronizedParentWaitsForRootCom
     EXPECT_EQ(commits, 2);
 }
 
+TEST_F(CSurfaceCommitTest, DesyncedSubsurfaceCommitAppliesSynchronizedChildren) {
+    auto root = surface(), parent = surface(), child = surface();
+    auto [parentSub, parentID] = subsurface(parent, root);
+    auto [childSub, childID]   = subsurface(child, parent);
+    request(parentID, 5); // wl_subsurface.set_desync
+    attach(root, buffer());
+    root->map();
+    attach(parent, buffer());
+    ASSERT_TRUE(parent->m_mapped);
+
+    int  rootCommits = 0, parentCommits = 0, childCommits = 0;
+    auto rootListener   = root->m_events.commit.listen([&] { ++rootCommits; });
+    auto parentListener = parent->m_events.commit.listen([&] { ++parentCommits; });
+    auto childListener  = child->m_events.commit.listen([&] { ++childCommits; });
+    attach(child, buffer());
+    EXPECT_EQ(childCommits, 0);
+    EXPECT_FALSE(child->m_mapped);
+
+    // The parent has no state of its own, but its commit must still apply the child's cached state.
+    commit(parent);
+    EXPECT_EQ(rootCommits, 0);
+    EXPECT_EQ(parentCommits, 1);
+    EXPECT_EQ(childCommits, 1);
+    EXPECT_TRUE(child->m_mapped);
+
+    // A desynced parent is not part of the root's synchronized tree.
+    attach(root, buffer());
+    EXPECT_EQ(rootCommits, 1);
+    EXPECT_EQ(parentCommits, 1);
+}
+
 TEST_F(CSurfaceCommitTest, SeatGrabOnlyIncludesDescendantsOfItsRootsWhenRequested) {
     auto            parent = surface(), popup = surface(), other = surface();
     auto            parentChild = surface(), popupChild = surface(), grandchild = surface(), otherChild = surface();
