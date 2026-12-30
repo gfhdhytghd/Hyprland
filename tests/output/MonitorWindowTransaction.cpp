@@ -3291,12 +3291,16 @@ TEST_F(COutputColorStateTest, AutoOffAndCapabilityWithdrawalRestoreTheBaseline) 
     makeFullscreenWindow(pqContent(500));
     frame();
     ASSERT_TRUE(m_monitor->inHDR());
+    // the reported preset is the applied one, the configured baseline stays
+    EXPECT_TRUE(NCMType::isHDR(m_monitor->m_activeCMType));
+    EXPECT_EQ(m_monitor->m_cmType, NCMType::CM_SRGB);
 
     m_monitor->m_lastScanout                                   = m_window;
     *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 0;
     frame();
     EXPECT_EQ(m_monitor->m_imageDescription, SRGB);
     EXPECT_FALSE(m_monitor->inHDR());
+    EXPECT_EQ(m_monitor->m_activeCMType, NCMType::CM_SRGB);
 
     m_monitor->m_lastScanout.reset();
     *CConfigValue<Config::INTEGER>("render:cm_auto_hdr").ptr() = 1;
@@ -3308,6 +3312,7 @@ TEST_F(COutputColorStateTest, AutoOffAndCapabilityWithdrawalRestoreTheBaseline) 
     frame();
     EXPECT_EQ(m_monitor->m_imageDescription, SRGB);
     EXPECT_FALSE(m_monitor->inHDR());
+    EXPECT_EQ(m_monitor->m_activeCMType, NCMType::CM_SRGB);
 }
 
 // Third review, blocker 1: a config reload rechecks the held feedback objects before the next frame. The preferred description must
@@ -3445,6 +3450,7 @@ TEST_F(COutputColorStateTest, ICCProfileEndsTheFallbackEpisode) {
             SCOPED_TRACE(profileFrame ? "a frame sees the profile" : "no frame sees the profile");
             applyRule(c.rule, 1, PROFILE.string());
             ASSERT_TRUE(m_monitor->m_imageDescription->value().icc.present);
+            EXPECT_EQ(m_monitor->m_activeCMType, NCMType::CM_SRGB);
             if (profileFrame)
                 frame();
             EXPECT_FALSE(Notification::overlay()->hasAny());
@@ -3536,4 +3542,26 @@ TEST_F(COutputColorStateTest, OnlyPreferValuesOfferTheHDRDescription) {
     frame();
     EXPECT_TRUE(m_monitor->inHDR());
     EXPECT_FALSE(m_monitor->m_autoHDROffer.has_value());
+}
+
+// Damage inside a cropped viewport is relative to the crop, whose rectangle is in surface units before the buffer scale.
+TEST_F(COutputColorStateTest, ViewportSourceOffsetsSurfaceDamage) {
+    const auto ROOT  = makeFullscreenWindow(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    auto&      STATE = ROOT->m_current;
+
+    for (const int scale : {1, 2}) {
+        SCOPED_TRACE(scale);
+        STATE.scale              = scale;
+        STATE.bufferSize         = SIZE * 2 * scale;
+        STATE.viewport.hasSource = true;
+        STATE.viewport.source    = CBox{{100, 50}, SIZE};
+
+        STATE.damage.clear();
+        STATE.bufferDamage = CRegion{CBox{110, 70, 30, 40}.scale(scale)};
+        EXPECT_EQ(m_window->wlSurface()->computeDamage(std::nullopt).getExtents(), CBox(10, 20, 30, 40));
+
+        // damage outside of the crop is not visible
+        STATE.bufferDamage = CRegion{CBox{0, 0, 100, 50}.scale(scale)};
+        EXPECT_TRUE(m_window->wlSurface()->computeDamage(std::nullopt).empty());
+    }
 }

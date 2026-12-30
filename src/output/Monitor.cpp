@@ -509,6 +509,8 @@ static NColorManagement::eTransferFunction chooseTF(NTransferFunction::eTF tf) {
 }
 
 void CMonitor::applyCMType(NCMType::eCMType cmType, NTransferFunction::eTF cmSdrEotf) {
+    m_activeCMType = cmType;
+
     const bool hdrPreset           = NCMType::isHDR(cmType);
     auto       oldImageDescription = m_imageDescription;
     const auto chosenSdrEotf       = chooseTF(cmSdrEotf);
@@ -615,6 +617,7 @@ bool CMonitor::reloadICC() {
     } else if (const auto PROFILE = CImageDescription::from(*image); PROFILE) {
         m_imageDescription = PROFILE;
         m_cmType           = NCMType::CM_SRGB;
+        m_activeCMType     = NCMType::CM_SRGB;
         // an installed profile ends a fallback episode, see applyOutputEncoding
         reportCMFallback(CM_FALLBACK_NONE, m_configuredCMType);
     } else {
