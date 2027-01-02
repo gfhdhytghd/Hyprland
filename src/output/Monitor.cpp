@@ -493,16 +493,10 @@ static NColorManagement::eTransferFunction chooseTF(NTransferFunction::eTF tf) {
     const auto sdrEOTF = NTransferFunction::fromConfig();
 
     switch (tf) {
-        case NTransferFunction::TF_GAMMA22:
-        case NTransferFunction::TF_FORCED_GAMMA22: return NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22;
-        case NTransferFunction::TF_DEFAULT:
+        case NTransferFunction::TF_GAMMA22: return NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22;
         case NTransferFunction::TF_SRGB: return NColorManagement::CM_TRANSFER_FUNCTION_SRGB;
 
-        case NTransferFunction::TF_AUTO: // use global setting
-            switch (sdrEOTF) {
-                case NTransferFunction::TF_AUTO: return NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22;
-                default: return chooseTF(sdrEOTF);
-            }
+        case NTransferFunction::TF_AUTO: return chooseTF(sdrEOTF); // use global setting
 
         default: UNREACHABLE();
     }
@@ -653,6 +647,10 @@ void CMonitor::refreshColorConfig() {
         updateVCGTRamps();
     } else if (m_activeMonitorRule.m_iccFile.empty() && m_sdrEotf == NTransferFunction::TF_AUTO && !NColorManagement::isHDR(m_imageDescription->value()))
         applyCMType(m_cmType, m_sdrEotf);
+
+    // the splash is tagged with the default SDR encoding, render it again
+    if (sourceChanged)
+        m_splash.reset();
 
     Pointer::mgr()->onMonitorImageDescriptionChanged();
     m_appliedGlobalSdrEotf = source;
@@ -1982,11 +1980,7 @@ bool CMonitor::updateTearing() {
 }
 
 static bool isCompatibleTF(eTransferFunction sourceTF, eTransferFunction targetTF) {
-    const auto sdrEOTF = NTransferFunction::fromConfig();
-    return sourceTF == targetTF                                                                                        // same
-        || (sdrEOTF == NTransferFunction::TF_FORCED_GAMMA22 && sourceTF == NColorManagement::CM_TRANSFER_FUNCTION_SRGB // forced source gamma22 to output gamma22
-            && targetTF == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22)                                             //
-        ;
+    return sourceTF == targetTF;
 }
 
 uint16_t CMonitor::isDSBlocked(bool full) {
@@ -2992,11 +2986,6 @@ WP<SHardwareCM> CMonitor::hardwareCMFor(const SImageDescription& source) {
     if (!m_output || m_hardwareCMFailed || (*PNONSHADER != CM_NS_ALWAYS && *PNONSHADER != CM_NS_ONDEMAND))
         return {};
 
-    // Same source transfer function as IHyprRenderer::getCMSettings picks for a color managed surface.
-    auto effective = source;
-    if (NTransferFunction::fromConfig() == NTransferFunction::TF_FORCED_GAMMA22 && effective.transferFunction == CM_TRANSFER_FUNCTION_SRGB)
-        effective.transferFunction = CM_TRANSFER_FUNCTION_GAMMA22;
-
     // The user CTM acts on the encoded output of composited frames. Kept with non_shader_cm_interop, its diagonal folds into the encoding,
     // anything else has no hardware form after the GAMMA LUT.
     static auto PNSINTEROP = CConfigValue<Config::INTEGER>("render:non_shader_cm_interop");
@@ -3017,7 +3006,7 @@ WP<SHardwareCM> CMonitor::hardwareCMFor(const SImageDescription& source) {
         .outputGain    = {USER[0], USER[4], USER[8]},
     };
 
-    return m_hardwareCMCache.get(CImageDescription::from(effective), m_imageDescription, params);
+    return m_hardwareCMCache.get(CImageDescription::from(source), m_imageDescription, params);
 }
 
 bool CMonitor::usesHardwareCM() const {

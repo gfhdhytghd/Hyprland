@@ -189,14 +189,19 @@ TEST(Config, monitorParserBitdepth) {
 
 TEST(Config, monitorParserSDREotf) {
     CMonitorRuleParser parser("DP-1");
-    EXPECT_TRUE(parser.parseSDREotf("default"));
-    EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_DEFAULT);
-    EXPECT_TRUE(parser.parseSDREotf("0"));
-    EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_DEFAULT);
+    EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_AUTO);
+    EXPECT_TRUE(parser.parseSDREotf("srgb"));
+    EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_SRGB);
+    EXPECT_TRUE(parser.parseSDREotf("auto"));
+    EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_AUTO);
     EXPECT_TRUE(parser.parseSDREotf("gamma22"));
     EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_GAMMA22);
-    EXPECT_FALSE(parser.parseSDREotf("gama22"));
-    EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_DEFAULT);
+    // Typos and the removed names are reported and follow render:cm_sdr_eotf.
+    for (const auto* value : {"gama22", "default", "gamma22force", "0", "1", "2", "3"}) {
+        parser.rule().m_sdrEotf = NTransferFunction::TF_SRGB;
+        EXPECT_FALSE(parser.parseSDREotf(value)) << value;
+        EXPECT_EQ(parser.rule().m_sdrEotf, NTransferFunction::TF_AUTO) << value;
+    }
 }
 
 TEST(Config, monitorParserCM) {

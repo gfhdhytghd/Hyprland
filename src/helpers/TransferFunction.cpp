@@ -6,9 +6,7 @@
 
 using namespace NTransferFunction;
 
-static std::unordered_map<std::string, eTF> const table = {{"default", TF_DEFAULT}, {"0", TF_DEFAULT},       {"auto", TF_AUTO}, {"srgb", TF_SRGB},
-                                                           {"3", TF_SRGB},          {"gamma22", TF_GAMMA22}, {"1", TF_GAMMA22}, {"gamma22force", TF_FORCED_GAMMA22},
-                                                           {"2", TF_FORCED_GAMMA22}};
+static std::unordered_map<std::string, eTF> const table = {{"auto", TF_AUTO}, {"srgb", TF_SRGB}, {"gamma22", TF_GAMMA22}};
 
 std::optional<eTF>                                NTransferFunction::parse(const std::string& tfName) {
     auto it = table.find(tfName);
@@ -18,27 +16,21 @@ std::optional<eTF>                                NTransferFunction::parse(const
 }
 
 eTF NTransferFunction::fromString(const std::string tfName) {
-    return parse(tfName).value_or(TF_DEFAULT);
+    return parse(tfName).value_or(TF_GAMMA22);
 }
 
-std::string NTransferFunction::toString(eTF tf) {
-    for (const auto& [key, value] : table) {
-        if (value == tf)
-            return key;
-    }
-    return "";
+// auto is only for monitor rules, to follow this option
+static eTF fromGlobalString(const std::string& tfName) {
+    return fromString(tfName) == TF_SRGB ? TF_SRGB : TF_GAMMA22;
 }
 
-eTF NTransferFunction::fromConfig(bool useICC) {
-    if (useICC)
-        return TF_SRGB;
-
+eTF NTransferFunction::fromConfig() {
     static auto PSDREOTF         = CConfigValue<Config::STRING>("render:cm_sdr_eotf");
     static auto parsedGeneration = Config::Lua::CLuaConfigString::generation();
-    static auto sdrEOTF          = fromString(*PSDREOTF);
+    static auto sdrEOTF          = fromGlobalString(*PSDREOTF);
     const auto  generation       = Config::Lua::CLuaConfigString::generation();
     if (generation != parsedGeneration) {
-        sdrEOTF          = fromString(*PSDREOTF);
+        sdrEOTF          = fromGlobalString(*PSDREOTF);
         parsedGeneration = generation;
     }
 

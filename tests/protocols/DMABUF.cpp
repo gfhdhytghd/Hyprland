@@ -1132,6 +1132,33 @@ TEST_F(CRenderLifecycleTest, MissingIsolatedBlurSourceNeverFallsBackToMonitorFra
     EXPECT_FALSE(renderer().blurMainFramebuffer(ctx, 1.F, damage));
 }
 
+TEST_F(CRenderLifecycleTest, ActiveUnmodifiedCopyFollowsSDRTransferChange) {
+    using enum Monitor::CMonitorResources::eCopySource;
+    using namespace NColorManagement;
+
+    const auto RESOURCES    = m_monitor->resources();
+    auto       attachment   = makeShared<CDMABUFTestTexture>(true);
+    attachment->m_drmFormat = DRM_FORMAT_XRGB8888;
+    // The encoding of a copy made before render:cm_sdr_eotf changed.
+    attachment->m_imageDescription = DEFAULT_SRGB_IMAGE_DESCRIPTION;
+    ASSERT_NE(getDefaultImageDescription(), DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    RESOURCES->m_mirrorTex = attachment;
+    ASSERT_TRUE(RESOURCES->mirrorFB(CAPTURE));
+    RESOURCES->markMirrorFBUpdated();
+    ASSERT_TRUE(RESOURCES->pendingMirrorFBDamage().empty());
+
+    RESOURCES->enableMirror();
+    EXPECT_EQ(RESOURCES->m_mirrorTex, attachment);
+    EXPECT_EQ(attachment->m_imageDescription, getDefaultImageDescription());
+    EXPECT_EQ(RESOURCES->pendingMirrorFBDamage().getExtents(), (CBox{{}, m_monitor->m_transformedSize}));
+    EXPECT_EQ(RESOURCES->mirrorFB(CAPTURE)->imageDescription(), getDefaultImageDescription());
+
+    // An unchanged encoding keeps the copy.
+    RESOURCES->markMirrorFBUpdated();
+    RESOURCES->enableMirror();
+    EXPECT_TRUE(RESOURCES->pendingMirrorFBDamage().empty());
+}
+
 TEST_F(CRenderLifecycleTest, HDRPhysicalMirrorKeepsSceneEncodingWithSDRCaptureAttachment) {
     using enum Monitor::CMonitorResources::eCopySource;
     using namespace NColorManagement;
@@ -1149,7 +1176,7 @@ TEST_F(CRenderLifecycleTest, HDRPhysicalMirrorKeepsSceneEncodingWithSDRCaptureAt
     RESOURCES->markMirrorFBUpdated();
     auto attachment                = makeShared<CDMABUFTestTexture>(true);
     attachment->m_drmFormat        = DRM_FORMAT_XRGB8888;
-    attachment->m_imageDescription = DEFAULT_SRGB_IMAGE_DESCRIPTION;
+    attachment->m_imageDescription = getDefaultImageDescription();
     auto sdrMirror                 = makeShared<Monitor::CMonitor>(makeShared<CLifecycleOutput>());
     sdrMirror->m_imageDescription  = DEFAULT_SRGB_IMAGE_DESCRIPTION;
     m_monitor->m_mirrors.emplace_back(sdrMirror);
@@ -1186,7 +1213,7 @@ TEST_F(CRenderLifecycleTest, HDRPhysicalMirrorKeepsSceneEncodingWithSDRCaptureAt
     EXPECT_NE(SDR, HDR);
     EXPECT_EQ(RESOURCES->getPhysicalMirrorTexture(sdrMirror), SDR->getTexture());
     EXPECT_EQ(RESOURCES->getPhysicalMirrorTexture(hdrMirror), HDR->getTexture());
-    EXPECT_EQ(RESOURCES->getMirrorTexture(CAPTURE)->m_imageDescription, DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    EXPECT_EQ(RESOURCES->getMirrorTexture(CAPTURE)->m_imageDescription, getDefaultImageDescription());
     EXPECT_EQ(RESOURCES->getMirrorTexture(HDR_MIRROR)->m_imageDescription, HDR->imageDescription());
     EXPECT_TRUE(isHDR(HDR->imageDescription()->value()));
     EXPECT_EQ(HDR->m_drmFormat, SCENE_FORMAT);

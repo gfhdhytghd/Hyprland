@@ -126,7 +126,7 @@ class CSessionTestTexture : public Render::ITexture {
   public:
     explicit CSessionTestTexture(const Vector2D& size) {
         m_size             = size;
-        m_imageDescription = NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION;
+        m_imageDescription = NColorManagement::getDefaultImageDescription();
     }
     bool ok() override {
         return true;
@@ -1097,25 +1097,25 @@ TEST_F(CWorkspaceCaptureFrameTest, TransferChangeRebuildsWorkspaceCaptureAndBlur
     ASSERT_EQ(renderer().m_resources.size(), 1U);
     const auto first = renderer().m_resources.front().lock();
     ASSERT_TRUE(first);
-    EXPECT_EQ(first->bufferDescription()->imageDescription, NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    EXPECT_EQ(first->bufferDescription()->imageDescription, NColorManagement::DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
 
     const auto                                       mgr   = sc<Config::Lua::CConfigManager*>(Config::mgr().get());
     const auto&                                      curve = mgr->m_configValues.at("render.cm_sdr_eotf");
     std::unique_ptr<lua_State, decltype(&lua_close)> lua{luaL_newstate(), lua_close};
     ASSERT_TRUE(lua);
-    lua_pushliteral(lua.get(), "gamma22");
+    lua_pushliteral(lua.get(), "srgb");
     ASSERT_EQ(curve->parse(lua.get()).errorCode, Config::Lua::PARSE_ERROR_OK);
     capture(*session, true);
     ASSERT_EQ(renderer().m_resources.size(), 2U);
     const auto second = renderer().m_resources.back().lock();
     ASSERT_TRUE(second);
     EXPECT_NE(first, second);
-    EXPECT_EQ(second->bufferDescription()->imageDescription, NColorManagement::DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
-    EXPECT_EQ(second->blurFramebuffer()->imageDescription(), NColorManagement::DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
+    EXPECT_EQ(second->bufferDescription()->imageDescription, NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    EXPECT_EQ(second->blurFramebuffer()->imageDescription(), NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
     curve->reset();
 }
 
-TEST_F(CWorkspaceCaptureFrameTest, DmaAndShmRetainSessionOwnedSRGBResourcesThroughDeferredEnd) {
+TEST_F(CWorkspaceCaptureFrameTest, DmaAndShmRetainSessionOwnedResourcesThroughDeferredEnd) {
     auto first  = Screenshare::mgr()->newSession(m_client, source());
     auto second = Screenshare::mgr()->newSession(m_client, source());
     ASSERT_TRUE(first);
@@ -1260,7 +1260,7 @@ class CWorkspaceCaptureSceneTest : public CWorkspaceCaptureFrameTest {
     SP<Render::IFramebuffer> popupSnapshot() {
         auto snapshot = makeShared<CSessionTestSnapshotFramebuffer>();
         EXPECT_TRUE(snapshot->alloc(m_monitor->m_transformedSize.x, m_monitor->m_transformedSize.y, DRM_FORMAT_ARGB8888));
-        snapshot->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        snapshot->setImageDescription(NColorManagement::getDefaultImageDescription());
         return snapshot;
     }
 

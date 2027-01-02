@@ -164,7 +164,8 @@ void CPropRefresher::refreshProp(const bool execdAsScheduled) {
     if (m_propsTripped & REFRESH_CONFIG_WATCHER)
         Config::watcher()->update();
 
-    if (m_propsTripped & REFRESH_GRADIENTS_GROUPBAR)
+    // the gradient textures are tagged with the default SDR encoding
+    if (m_propsTripped & (REFRESH_GRADIENTS_GROUPBAR | REFRESH_SDR_EOTF))
         refreshGroupBarGradients();
 
     m_scheduled           = false;

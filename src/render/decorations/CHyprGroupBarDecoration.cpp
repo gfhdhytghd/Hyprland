@@ -354,9 +354,9 @@ static SP<ITexture> renderGradient(Config::CGradientValueData* grad) {
 
     // copy the data to an OpenGL texture we have
     auto tex = Render::renderer()->createTexture(CAIROSURFACE);
-    // the stops are sRGB config colors, like the solid indicator colors
+    // the stops are config colors, like the solid indicator colors
     if (tex)
-        tex->m_imageDescription = NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION;
+        tex->m_imageDescription = NColorManagement::getDefaultImageDescription();
 
     // delete cairo
     cairo_destroy(CAIRO);

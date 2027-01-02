@@ -274,7 +274,7 @@ TEST_F(CHDRImageDescriptionTest, UnencodableReferenceAndMasteringValuesUseDefaul
 }
 
 TEST_F(CHDRImageDescriptionTest, GlobalSDRTransferReadsNewConfigBeforeRefresh) {
-    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_DEFAULT);
+    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_GAMMA22);
     const auto  mgr   = sc<Config::Lua::CConfigManager*>(Config::mgr().get());
     const auto& value = mgr->m_configValues.at("render.cm_sdr_eotf");
 
@@ -284,17 +284,21 @@ TEST_F(CHDRImageDescriptionTest, GlobalSDRTransferReadsNewConfigBeforeRefresh) {
     EXPECT_EQ(value->parse(lua).errorCode, Config::Lua::PARSE_ERROR_OK);
     EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_GAMMA22);
     EXPECT_EQ(getDefaultImageDescription(), DEFAULT_GAMMA22_IMAGE_DESCRIPTION);
-    EXPECT_EQ(NTransferFunction::fromConfig(true), NTransferFunction::TF_SRGB);
+
+    // auto only has a meaning in monitor rules.
+    lua_pushliteral(lua, "auto");
+    EXPECT_EQ(value->parse(lua).errorCode, Config::Lua::PARSE_ERROR_OK);
+    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_GAMMA22);
 
     lua_pushliteral(lua, "gama22");
     EXPECT_EQ(value->parse(lua).errorCode, Config::Lua::PARSE_ERROR_OK);
-    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_DEFAULT);
+    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_GAMMA22);
     lua_pushliteral(lua, "srgb");
     ASSERT_EQ(value->parse(lua).errorCode, Config::Lua::PARSE_ERROR_OK);
     EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_SRGB);
     EXPECT_EQ(getDefaultImageDescription(), DEFAULT_SRGB_IMAGE_DESCRIPTION);
     value->reset();
-    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_DEFAULT);
+    EXPECT_EQ(NTransferFunction::fromConfig(), NTransferFunction::TF_GAMMA22);
     lua_close(lua);
 }
 
@@ -440,7 +444,7 @@ TEST_F(CHDRImageDescriptionTest, IdleColorRefreshDamagesEachOutputOnceWithoutPro
     const auto&                                            calibration = mgr->m_configValues.at("render.icc_vcgt_enabled");
     const std::unique_ptr<lua_State, decltype(&lua_close)> lua{luaL_newstate(), lua_close};
     ASSERT_TRUE(lua);
-    lua_pushliteral(lua.get(), "gamma22");
+    lua_pushliteral(lua.get(), "srgb");
     ASSERT_EQ(curve->parse(lua.get()).errorCode, Config::Lua::PARSE_ERROR_OK);
     lua_pushboolean(lua.get(), false);
     ASSERT_EQ(calibration->parse(lua.get()).errorCode, Config::Lua::PARSE_ERROR_OK);
@@ -473,7 +477,7 @@ TEST_F(CHDRImageDescriptionTest, IdleColorRefreshDamagesEachOutputOnceWithoutPro
     wl_event_loop_dispatch_idle(loop);
     for (const auto& m : State::monitorState()->allMonitors()) {
         EXPECT_TRUE(m->m_damage.hasChanged());
-        EXPECT_EQ(m->m_appliedGlobalSdrEotf, NTransferFunction::TF_GAMMA22);
+        EXPECT_EQ(m->m_appliedGlobalSdrEotf, NTransferFunction::TF_SRGB);
         EXPECT_TRUE(m->m_output->state->state().gammaLut.empty());
         EXPECT_EQ(sc<CHDRDescriptionTestOutput*>(m->m_output.get())->m_framesRequested, 1);
     }

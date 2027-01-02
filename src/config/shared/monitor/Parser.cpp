@@ -245,7 +245,7 @@ bool CMonitorRuleParser::parseBitdepth(const std::string& value) {
 
 bool CMonitorRuleParser::parseSDREotf(const std::string& value) {
     const auto tf    = NTransferFunction::parse(value);
-    m_rule.m_sdrEotf = tf.value_or(NTransferFunction::TF_DEFAULT);
+    m_rule.m_sdrEotf = tf.value_or(NTransferFunction::TF_AUTO);
     if (!tf) {
         m_error += std::format("invalid sdr_eotf '{}' ", value);
         return false;

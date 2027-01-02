@@ -920,15 +920,7 @@ bool NColorManagement::isNoOpConversion(const PImageDescription& srcDesc, const 
 }
 
 PImageDescription NColorManagement::getDefaultImageDescription() {
-    const auto TF = fromConfig();
-    switch (TF) {
-        case TF_AUTO:
-        case TF_GAMMA22:
-        case TF_FORCED_GAMMA22: return DEFAULT_GAMMA22_IMAGE_DESCRIPTION;
-        case TF_DEFAULT:
-        case TF_SRGB: return DEFAULT_SRGB_IMAGE_DESCRIPTION;
-        default: UNREACHABLE();
-    }
+    return fromConfig() == TF_SRGB ? DEFAULT_SRGB_IMAGE_DESCRIPTION : DEFAULT_GAMMA22_IMAGE_DESCRIPTION;
 }
 
 bool SImageDescription::operator==(const SImageDescription& d2) const {

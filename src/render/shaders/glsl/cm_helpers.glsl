@@ -28,6 +28,8 @@ uniform mat3 mirrorConvertMatrix;
 uniform float mirrorSdrBlack;
 uniform float mirrorMaxLuminance;
 uniform float mirrorTargetMaxLuminance;
+// Default SDR encoding of the copy, sRGB or gamma 2.2.
+uniform int mirrorTF;
 
 // BT.709 primaries to XYZ (D65) and its luminance row, used for the SDR unmodified copy.
 const mat3 BT709toXYZ      = mat3(   //
@@ -356,14 +358,14 @@ vec3 mapToGamut(vec3 color, vec2 range, vec3 luminanceCoefficients) {
 }
 
 #if USE_MIRROR && !USE_ICC
-// Converts linear target light in nits to the BT.709 SDR unmodified copy, premultiplied and sRGB encoded.
+// Converts linear target light in nits to the BT.709 SDR unmodified copy, premultiplied and encoded with mirrorTF.
 // Highlights above SDR white are mapped by the BT.2390 EETF, then out-of-gamut colors are clipped preserving hue.
 vec4 toMirror(vec3 nits, float peak, float alpha) {
     vec2 range = vec2(mirrorSdrBlack, SDR_MAX_LUMINANCE - mirrorSdrBlack);
     // The matrix scales target light into the mirror's SDR range. Do not lift its black a second time.
     vec4 color = tonemap(vec4(mirrorConvertMatrix * nits, 1.0), BT709toXYZ, BT709toXYZ, XYZtoBT709, range.x, peak, rangePeak(range), range.x, 1);
     color.rgb  = mapToGamut(color.rgb, range, BT709_LUMINANCE);
-    return fromLinearNit(vec4(color.rgb * alpha, alpha), CM_TRANSFER_FUNCTION_SRGB, range);
+    return fromLinearNit(vec4(color.rgb * alpha, alpha), mirrorTF, range);
 }
 
 // Converts an opaque color in the target encoding, e.g. the blurred background, to the unmodified copy.

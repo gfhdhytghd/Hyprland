@@ -130,7 +130,7 @@ vec4 applyLiquid(vec4 blurred, vec2 fluidUV, vec2 sourceSize, vec2 sourcePositio
     vec3 refractedLinear = toLinearRGB(refracted.rgb / max(refracted.a, 0.001), fluidJarTransferFunction);
     vec3 liquidLinear = mix(blurredLinear, refractedLinear, sharpAmount);
 
-    vec3 tintLinear = toLinearRGB(fluidJarColor.rgb, CM_TRANSFER_FUNCTION_SRGB);
+    vec3 tintLinear = toLinearRGB(fluidJarColor.rgb, fluidJarTransferFunction);
     float opticalDepth = -log(max(1.0 - opacity, 0.0001));
     float thickness = clamp(fluidJarStrength, 0.0, 1.0) * mask * mix(0.25, 1.0, field);
     float transmission = exp(-opticalDepth * thickness);

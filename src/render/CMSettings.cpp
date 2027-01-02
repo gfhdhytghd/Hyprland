@@ -27,13 +27,9 @@ eTransferFunction Render::resolveSourceTF(eTransferFunction describedTF, bool su
         return describedTF;
 
     if (cmAwareSurface)
-        return sdrEOTF == NTransferFunction::TF_FORCED_GAMMA22 && describedTF == CM_TRANSFER_FUNCTION_SRGB ? CM_TRANSFER_FUNCTION_GAMMA22 : describedTF;
+        return describedTF;
 
-    if (sdrEOTF == NTransferFunction::TF_SRGB)
-        return CM_TRANSFER_FUNCTION_SRGB;
-    if (sdrEOTF == NTransferFunction::TF_GAMMA22 || sdrEOTF == NTransferFunction::TF_FORCED_GAMMA22)
-        return CM_TRANSFER_FUNCTION_GAMMA22;
-    return describedTF;
+    return sdrEOTF == NTransferFunction::TF_SRGB ? CM_TRANSFER_FUNCTION_SRGB : CM_TRANSFER_FUNCTION_GAMMA22;
 }
 
 eTransferFunction Render::surfaceSourceTF(const SSurfaceState& current, eTransferFunction source, NTransferFunction::eTF policy) {

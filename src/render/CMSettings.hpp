@@ -18,7 +18,7 @@ namespace Render {
                                            NColorManagement::PImageDescription workFallback);
 
     // The transfer function a source is decoded with. render:cm_sdr_eotf overrides the described sRGB / gamma 2.2
-    // of surface content: always for surfaces without a CM extension, and only gamma22force for CM-aware ones.
+    // of surface content without a CM extension. CM-aware surfaces keep the transfer function they describe.
     NColorManagement::eTransferFunction resolveSourceTF(NColorManagement::eTransferFunction describedTF, bool surfaceSource, bool cmAwareSurface, NTransferFunction::eTF sdrEOTF);
 
     // The same policy for a surface: it counts as CM-aware while a description is applied to it.

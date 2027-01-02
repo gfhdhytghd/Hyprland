@@ -127,6 +127,36 @@ TEST(ColorManagementShader, MirrorAndDisplayCanUseDifferentToneCurves) {
     EXPECT_NEAR(result[1], 60.426F, 0.1F);
 }
 
+TEST(ColorManagementShader, MirrorUsesTheDefaultSDREncoding) {
+    CShaderCompiler compiler;
+    if (!compiler.initialize(3) || !compiler.canDraw())
+        GTEST_SKIP() << "Requires surfaceless GLES 3 with float render targets";
+
+    CShaderLoader loader(SHADER_INCLUDES, FRAG_SHADERS);
+    auto          defines = surfaceDefines();
+    defines["USE_MIRROR"] = "1";
+    const auto fragment   = std::string{"#version 300 es\n#define ALLOW_INCLUDES\nprecision highp float;\n"} + loader.process("cm_helpers.glsl", defines) + R"(
+        out vec4 result;
+        void main() {
+            result = toMirror(vec3(20.0), mirrorMaxLuminance, 1.0);
+        }
+    )";
+
+    for (const auto& [tf, expected] : {std::pair{CM_TRANSFER_FUNCTION_SRGB, 0.5371F}, std::pair{CM_TRANSFER_FUNCTION_GAMMA22, 0.5325F}}) {
+        SCOPED_TRACE(sc<int>(tf));
+        const auto uniforms = [tf](GLuint program) {
+            const std::array<GLfloat, 9> matrix = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+            glUniformMatrix3fv(glGetUniformLocation(program, "mirrorConvertMatrix"), 1, GL_FALSE, matrix.data());
+            glUniform1f(glGetUniformLocation(program, "mirrorMaxLuminance"), 80.F);
+            glUniform1f(glGetUniformLocation(program, "mirrorSdrBlack"), 0.F);
+            glUniform1i(glGetUniformLocation(program, "mirrorTF"), tf);
+        };
+        RGBA result{};
+        ASSERT_TRUE(compiler.draw({.fragment = fragment, .uniforms = uniforms}, result));
+        EXPECT_NEAR(result[1], expected, 0.001F);
+    }
+}
+
 TEST(ColorManagementShader, CaptureAndMirrorPreserveCompositedSDRBlack) {
     CShaderCompiler compiler;
     if (!compiler.initialize(3) || !compiler.canDraw())
@@ -160,6 +190,7 @@ TEST(ColorManagementShader, CaptureAndMirrorPreserveCompositedSDRBlack) {
             glUniformMatrix3fv(glGetUniformLocation(program, "mirrorConvertMatrix"), 1, GL_FALSE, matrix.data());
             glUniform1f(glGetUniformLocation(program, "mirrorMaxLuminance"), 1000.F * scale);
             glUniform1f(glGetUniformLocation(program, "mirrorSdrBlack"), black);
+            glUniform1i(glGetUniformLocation(program, "mirrorTF"), CM_TRANSFER_FUNCTION_SRGB);
             glUniform1f(glGetUniformLocation(program, "srcMinLuminance"), black);
         };
         RGBA result{};

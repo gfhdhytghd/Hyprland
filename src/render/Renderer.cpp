@@ -1525,10 +1525,10 @@ void IHyprRenderer::initAssets() {
     m_screencopyDeniedTexture = renderText("Permission denied to share screen", Colors::WHITE, 20);
 }
 
-// Text and the splash are rasterized from sRGB config colours. Tag them, so they do not take the SDR transfer policy of untagged client content.
+// Text and the splash are rasterized from config colours in the default SDR encoding. Tag them, so they do not take the description of the surface being drawn.
 static void tagCompositorRaster(const SP<ITexture>& tex) {
     if (tex)
-        tex->m_imageDescription = NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION;
+        tex->m_imageDescription = NColorManagement::getDefaultImageDescription();
 }
 
 SP<ITexture> IHyprRenderer::renderText(const std::string& text, CHyprColor col, int pt, bool italic, const std::string& fontFamily, int maxWidth, int weight) {
@@ -2872,7 +2872,7 @@ SP<ITexture> IHyprRenderer::renderSplash(const std::function<SP<ITexture>(const 
 
 // Description IDs cover immutable colorimetry. Include the resolved policy too,
 // so monitor/config/window changes cannot bypass the CM settings cache below.
-using ColorConversionKey = std::tuple<float, float, float, float, uint64_t, NColorManagement::eTransferFunction, int, bool, float, float, float>;
+using ColorConversionKey = std::tuple<float, float, float, float, uint64_t, uint64_t, NColorManagement::eTransferFunction, int, bool, float, float, float>;
 
 struct SColorConversionKeyHash {
     size_t operator()(const ColorConversionKey& key) const {
@@ -2909,23 +2909,25 @@ CHyprColor IHyprRenderer::getConvertedColor(CRenderContext& ctx, const CHyprColo
     if (colorConversionCache.size() >= MAX_COLOR_CONVERSION_CACHE_SIZE)
         colorConversionCache.clear();
 
-    const auto               settings = getCMSettings(ctx, DEFAULT_SRGB_IMAGE_DESCRIPTION, DESCR, nullptr, true, ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_sdrMinLuminance : -1);
-    const ColorConversionKey key      = {color.r,
-                                         color.g,
-                                         color.b,
-                                         color.a,
-                                         DESCR->id(),
-                                         settings.sourceTF,
-                                         settings.tonemapMode,
-                                         settings.needsSDRmod,
-                                         settings.sdrSaturation,
-                                         settings.sdrBrightnessMultiplier,
-                                         settings.srcTFRange.min};
+    const auto               SRC_DESCR = getDefaultImageDescription();
+    const auto               settings  = getCMSettings(ctx, SRC_DESCR, DESCR, nullptr, true, ctx.m_data.pMonitor ? ctx.m_data.pMonitor->m_sdrMinLuminance : -1);
+    const ColorConversionKey key       = {color.r,
+                                          color.g,
+                                          color.b,
+                                          color.a,
+                                          SRC_DESCR->id(),
+                                          DESCR->id(),
+                                          settings.sourceTF,
+                                          settings.tonemapMode,
+                                          settings.needsSDRmod,
+                                          settings.sdrSaturation,
+                                          settings.sdrBrightnessMultiplier,
+                                          settings.srcTFRange.min};
 
     if (const auto IT = colorConversionCache.find(key); IT != colorConversionCache.end())
         return IT->second;
 
-    const auto converted = convertColor(color, DEFAULT_SRGB_IMAGE_DESCRIPTION, DESCR, settings);
+    const auto converted = convertColor(color, SRC_DESCR, DESCR, settings);
     colorConversionCache.emplace(key, converted);
 
     return converted;

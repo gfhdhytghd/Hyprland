@@ -89,6 +89,26 @@ CBox Render::GL::resolveBorderGradientUV(const CBox& borderBox, const Vector2D& 
     return {(borderBox.x + monitorOffset.x) / monitorSize.x, (borderBox.y + monitorOffset.y) / monitorSize.y, borderBox.w / monitorSize.x, borderBox.h / monitorSize.y};
 }
 
+std::optional<CRegion> Render::GL::resolveProtocolBlurClip(const CRegion& baseClipRegion, const CRegion& protocolBlurRegion, const CBox& box, float monitorScale,
+                                                           SRenderModifData& renderModif) {
+    CRegion protocolBlur = protocolBlurRegion.copy();
+    protocolBlur.scale(monitorScale);
+    protocolBlur.intersect(CBox{0, 0, box.width, box.height});
+    protocolBlur.translate(box.pos());
+    renderModif.applyToRegion(protocolBlur);
+
+    CRegion blurClipRegion = baseClipRegion;
+    if (blurClipRegion.empty())
+        blurClipRegion = protocolBlur;
+    else
+        blurClipRegion.intersect(protocolBlur);
+
+    if (blurClipRegion.empty())
+        return std::nullopt;
+
+    return blurClipRegion;
+}
+
 static inline void loadGLProc(void* pProc, const char* name, bool required = true) {
     void* proc = rc<void*>(eglGetProcAddress(name));
     if (proc == nullptr && required) {
@@ -837,8 +857,7 @@ bool CHyprOpenGLImpl::begin(CRenderContext& ctx, PHLMONITOR pMonitor, const CReg
         // Borrowed scratch must not write through an output's MRT attachment.
         ctx.m_data.mainFB->disableMirror();
     } else if UNLIKELY (ctx.m_data.pMonitor->needsUnmodifiedCopy() && !ctx.m_gl.fakeFrame) {
-        if (!ctx.m_data.pMonitor->resources()->m_mirrorTex)
-            ctx.m_data.pMonitor->resources()->enableMirror();
+        ctx.m_data.pMonitor->resources()->enableMirror();
         ctx.m_data.mainFB->enableMirror(ctx.m_data.pMonitor->resources()->m_mirrorTex);
     } else {
         if (ctx.m_data.pMonitor->resources()->m_mirrorTex)
@@ -1395,6 +1414,7 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
         shader->setUniformMatrix3fv(SHADER_MIRROR_CONVERT_MATRIX, 1, false, glMirrorMatrix);
         const auto mirrorBlack = isHDR(targetImageDescription->value()) ? captureBlack(sdrMinLuminance, settings.dstRefLuminance) : SDR_MIN_LUMINANCE;
         shader->setUniformFloat(SHADER_MIRROR_SDR_BLACK, mirrorBlack);
+        shader->setUniformInt(SHADER_MIRROR_TF, getDefaultImageDescription()->value().transferFunction);
         shader->setUniformFloat(SHADER_MIRROR_MAX_LUMINANCE, settings.srcMaxLuminance * mirrorScale);
         shader->setUniformFloat(SHADER_MIRROR_TARGET_MAX_LUMINANCE, settings.dstMaxLuminance * mirrorScale);
     } else {
@@ -1562,7 +1582,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
         shaderFeatures |= SH_FEAT_DISCARD;
 
     // The unmodified copy is always BT.709 SDR, so it still needs CM when only the target matches the source.
-    const bool mirrorNeedsCM  = (globalFeatures(ctx) & SH_FEAT_MIRROR) && TARGET_IMAGE_DESCRIPTION->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool mirrorNeedsCM  = (globalFeatures(ctx) & SH_FEAT_MIRROR) && TARGET_IMAGE_DESCRIPTION->needsCM(getDefaultImageDescription());
     const bool EXPLICIT_SCENE = ctx.sceneResources() && ctx.sceneResources()->bufferDescription().has_value();
     // The fullscreen CTM converts only the frame KMS scans out. Captures, copies and other scenes still need their own conversion.
     // render:cm_sdr_eotf can decode a described sRGB source as gamma 2.2, which no longer matches an equal target description.
@@ -1968,131 +1988,126 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
 
     TRACY_GPU_ZONE("RenderTextureWithBlur");
 
-    static auto PPROPORTIONAL = CConfigValue<Config::BOOL>("decoration:blur:proportional");
-    static auto PBLEND        = CConfigValue<Config::BOOL>("render:use_shader_blur_blend");
-    const auto  NEEDS_STENCIL = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
-    const bool  SHADERBLEND   = isLegacy() || *PBLEND || data.forceBlurBlend;
+    static auto PPROPORTIONAL          = CConfigValue<Config::BOOL>("decoration:blur:proportional");
+    static auto PBLEND                 = CConfigValue<Config::BOOL>("render:use_shader_blur_blend");
+    const auto  NEEDS_STENCIL          = data.discardMode != 0 && (!data.blockBlurOptimization || (data.discardMode & DISCARD_ALPHA));
+    const bool  SHADERBLEND            = isLegacy() || *PBLEND || data.forceBlurBlend;
+    auto        PSURFACE               = Desktop::View::CWLSurface::fromResource(data.surface);
+    const bool  PROTOCOL_DISABLES_BLUR = PSURFACE && PSURFACE->m_hasBackgroundEffect && PSURFACE->m_blurRegion.empty();
     if (!SHADERBLEND && data.blurredBG) {
-
-        if (NEEDS_STENCIL) {
-            disableScissor(); // allow the entire window and stencil to render
-            glStencilMask(0xFF);
-            glClearStencil(0);
-            glClear(GL_STENCIL_BUFFER_BIT);
-
-            setCapStatus(GL_STENCIL_TEST, true);
-
-            glStencilFunc(GL_ALWAYS, 1, 0xFF);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
-
-            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-
-            renderTexture(ctx, tex, box,
-                          STextureRenderData{
-                              .damage                      = &ctx.m_data.damage,
-                              .a                           = data.a,
-                              .round                       = data.round,
-                              .roundingPower               = data.roundingPower,
-                              .discardActive               = true,
-                              .allowCustomUV               = true,
-                              .wrapX                       = data.wrapX,
-                              .wrapY                       = data.wrapY,
-                              .discardMode                 = data.discardMode,
-                              .discardOpacity              = data.discardOpacity,
-                              .clipRegion                  = data.clipRegion,
-                              .currentLS                   = data.currentLS,
-                              .primarySurfaceUVTopLeft     = ctx.m_data.primarySurfaceUVTopLeft,
-                              .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
-                          }); // discard opaque and alpha < discardOpacity
-
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-
-            glStencilFunc(GL_EQUAL, 1, 0xFF);
-            glStencilMask(0x00);
-            glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
-        }
-
-        // stencil done. Render everything.
-        const CBox  monitorSpaceBox = box;
-
-        static auto PBLURIGNOREOPACITY = CConfigValue<Config::BOOL>("decoration:blur:ignore_opacity");
-
         // handle ext-background-effect-v1 blur region if specified
         CRegion blurClipRegion = data.clipRegion;
-        auto    PSURFACE       = Desktop::View::CWLSurface::fromResource(data.surface);
-        if (PSURFACE && PSURFACE->m_hasBackgroundEffect && !PSURFACE->m_blurRegion.empty()) {
-            CRegion protocolBlur = PSURFACE->m_blurRegion.copy();
-            protocolBlur.intersect(CBox{0, 0, box.width, box.height});
-            protocolBlur.scale(m_renderData.pMonitor->m_scale);
-            protocolBlur.translate(box.pos());
-            m_renderData.renderModif.applyToRegion(protocolBlur);
-            if (blurClipRegion.empty())
-                blurClipRegion = protocolBlur;
+        bool    skipBlur       = PROTOCOL_DISABLES_BLUR;
+        if (PSURFACE && PSURFACE->m_hasBackgroundEffect && !skipBlur) {
+            const auto resolved = Render::GL::resolveProtocolBlurClip(blurClipRegion, PSURFACE->m_blurRegion, box, m_renderData.pMonitor->m_scale, m_renderData.renderModif);
+            if (!resolved.has_value())
+                skipBlur = true;
             else
-                blurClipRegion.intersect(protocolBlur);
+                blurClipRegion = *resolved;
         }
 
-        bool renderModif = ctx.m_data.renderModif.enabled;
-        if (!data.blockBlurOptimization)
-            ctx.m_data.renderModif.enabled = false;
+        if (!skipBlur) {
+            if (NEEDS_STENCIL) {
+                disableScissor(); // allow the entire window and stencil to render
+                glStencilMask(0xFF);
+                glClearStencil(0);
+                glClear(GL_STENCIL_BUFFER_BIT);
 
-        renderTextureInternal(ctx, data.blurredBG, box,
+                setCapStatus(GL_STENCIL_TEST, true);
+
+                glStencilFunc(GL_ALWAYS, 1, 0xFF);
+                glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+
+                glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+
+                renderTexture(ctx, tex, box,
                               STextureRenderData{
-                                  .damage         = data.damage,
-                                  .a              = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA,
-                                  .round          = data.round,
-                                  .roundingPower  = data.roundingPower,
-                                  .discardActive  = false,
-                                  .allowCustomUV  = true,
-                                  .noAA           = false,
-                                  .wrapX          = data.wrapX,
-                                  .wrapY          = data.wrapY,
-                                  .discardMode    = data.discardMode,
-                                  .discardOpacity = data.discardOpacity,
-                                  .clipRegion     = blurClipRegion,
-                                  .currentLS      = data.currentLS,
+                                  .damage                      = &ctx.m_data.damage,
+                                  .a                           = data.a,
+                                  .round                       = data.round,
+                                  .roundingPower               = data.roundingPower,
+                                  .discardActive               = true,
+                                  .allowCustomUV               = true,
+                                  .wrapX                       = data.wrapX,
+                                  .wrapY                       = data.wrapY,
+                                  .discardMode                 = data.discardMode,
+                                  .discardOpacity              = data.discardOpacity,
+                                  .clipRegion                  = data.clipRegion,
+                                  .currentLS                   = data.currentLS,
+                                  .primarySurfaceUVTopLeft     = ctx.m_data.primarySurfaceUVTopLeft,
+                                  .primarySurfaceUVBottomRight = ctx.m_data.primarySurfaceUVBottomRight,
+                              }); // discard opaque and alpha < discardOpacity
 
-                                  .primarySurfaceUVTopLeft     = monitorSpaceBox.pos() / m_renderData.pMonitor->m_transformedSize,
-                                  .primarySurfaceUVBottomRight = (monitorSpaceBox.pos() + monitorSpaceBox.size()) / m_renderData.pMonitor->m_transformedSize,
-                              });
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
-        ctx.m_data.renderModif.enabled = renderModif;
+                glStencilFunc(GL_EQUAL, 1, 0xFF);
+                glStencilMask(0x00);
+                glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+            }
 
-        if (NEEDS_STENCIL)
-            setCapStatus(GL_STENCIL_TEST, false);
+            // stencil done. Render everything.
+            const CBox  monitorSpaceBox = box;
+
+            static auto PBLURIGNOREOPACITY = CConfigValue<Config::BOOL>("decoration:blur:ignore_opacity");
+
+            bool        renderModif = ctx.m_data.renderModif.enabled;
+            if (!data.blockBlurOptimization)
+                ctx.m_data.renderModif.enabled = false;
+
+            renderTextureInternal(ctx, data.blurredBG, box,
+                                  STextureRenderData{
+                                      .damage         = data.damage,
+                                      .a              = (*PBLURIGNOREOPACITY ? data.blurA : data.a * data.blurA) * data.overallA,
+                                      .round          = data.round,
+                                      .roundingPower  = data.roundingPower,
+                                      .discardActive  = false,
+                                      .allowCustomUV  = true,
+                                      .noAA           = false,
+                                      .wrapX          = data.wrapX,
+                                      .wrapY          = data.wrapY,
+                                      .discardMode    = data.discardMode,
+                                      .discardOpacity = data.discardOpacity,
+                                      .clipRegion     = blurClipRegion,
+                                      .currentLS      = data.currentLS,
+
+                                      .primarySurfaceUVTopLeft     = monitorSpaceBox.pos() / m_renderData.pMonitor->m_transformedSize,
+                                      .primarySurfaceUVBottomRight = (monitorSpaceBox.pos() + monitorSpaceBox.size()) / m_renderData.pMonitor->m_transformedSize,
+                                  });
+
+            ctx.m_data.renderModif.enabled = renderModif;
+
+            if (NEEDS_STENCIL)
+                setCapStatus(GL_STENCIL_TEST, false);
+        }
     }
 
-    CRegion blurClipRegion = data.clipRegion;
-    if (isLegacy()) {
-        const auto surface = Desktop::View::CWLSurface::fromResource(data.surface);
-        if (surface && surface->m_hasBackgroundEffect && !surface->m_blurRegion.empty()) {
-            CRegion protocolBlur = surface->m_blurRegion.copy();
-            protocolBlur.intersect(CBox{0, 0, box.width, box.height});
-            protocolBlur.scale(m_renderData.pMonitor->m_scale);
-            protocolBlur.translate(box.pos());
-            m_renderData.renderModif.applyToRegion(protocolBlur);
+    const bool DO_SHADER_BLEND = SHADERBLEND && !PROTOCOL_DISABLES_BLUR;
 
-            // Draw the rest of the surface without blur, preserving protocol clipping.
-            CRegion surfaceClip = data.damage->copy();
-            if (!data.clipRegion.empty())
-                surfaceClip.intersect(data.clipRegion);
-            CRegion unblurred = surfaceClip.copy().subtract(protocolBlur);
-            if (!unblurred.empty()) {
-                auto plain          = data;
-                plain.blur          = false;
-                plain.discardActive = false;
-                plain.allowDim      = true;
-                plain.allowCustomUV = true;
-                plain.noAA          = false;
-                plain.a             = data.a * data.overallA;
-                plain.clipRegion    = unblurred;
-                renderTextureInternal(ctx, tex, box, plain);
-            }
-            blurClipRegion = surfaceClip.intersect(protocolBlur);
-            if (blurClipRegion.empty()) {
-                disableScissor();
-                return;
-            }
+    CRegion    blurClipRegion = data.clipRegion;
+    if (isLegacy() && PSURFACE && PSURFACE->m_hasBackgroundEffect && !PROTOCOL_DISABLES_BLUR) {
+        const CRegion protocolBlur =
+            Render::GL::resolveProtocolBlurClip({}, PSURFACE->m_blurRegion, box, m_renderData.pMonitor->m_scale, m_renderData.renderModif).value_or(CRegion{});
+
+        // Draw the rest of the surface without blur, preserving protocol clipping.
+        CRegion surfaceClip = data.damage->copy();
+        if (!data.clipRegion.empty())
+            surfaceClip.intersect(data.clipRegion);
+        CRegion unblurred = surfaceClip.copy().subtract(protocolBlur);
+        if (!unblurred.empty()) {
+            auto plain          = data;
+            plain.blur          = false;
+            plain.discardActive = false;
+            plain.allowDim      = true;
+            plain.allowCustomUV = true;
+            plain.noAA          = false;
+            plain.a             = data.a * data.overallA;
+            plain.clipRegion    = unblurred;
+            renderTextureInternal(ctx, tex, box, plain);
+        }
+        blurClipRegion = surfaceClip.intersect(protocolBlur);
+        if (blurClipRegion.empty()) {
+            disableScissor();
+            return;
         }
     }
 
@@ -2102,7 +2117,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
     // draw window
     renderTextureInternal(ctx, tex, box,
                           STextureRenderData{
-                              .blur             = SHADERBLEND,
+                              .blur             = DO_SHADER_BLEND,
                               .blurA            = blurAlpha,
                               .blurredBG        = data.blurredBG,
                               .blurAlphaMatte   = data.blurAlphaMatte,
@@ -2111,7 +2126,7 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
                               .round            = data.round,
                               .roundingPower    = data.roundingPower,
                               .blurProportional = *PPROPORTIONAL,
-                              .discardActive    = SHADERBLEND && NEEDS_STENCIL && (!isLegacy() || data.blurredBG),
+                              .discardActive    = DO_SHADER_BLEND && NEEDS_STENCIL && (!isLegacy() || data.blurredBG),
                               .allowCustomUV    = true,
                               .allowDim         = true,
                               .noAA             = false,
@@ -2132,9 +2147,9 @@ void CHyprOpenGLImpl::renderTextureWithBlurInternal(CRenderContext& ctx, SP<ITex
 
 static SShaderVariant getDecoVariant(CRenderContext& ctx) {
     const bool IS_ICC = Render::renderer()->workBufferImageDescription(ctx)->value().icc.present;
-    // Decorations are sRGB drawn into the work buffer, the same conversion passCMUniforms sets up for them.
-    // Config colors are sRGB like in getConvertedColor, independent of the SDR content EOTF policy.
-    const auto         settings = Render::renderer()->getCMSettings(ctx, DEFAULT_SRGB_IMAGE_DESCRIPTION, Render::renderer()->workBufferImageDescription(ctx), nullptr, true,
+    // Decorations use config colors drawn into the work buffer, the same conversion passCMUniforms sets up for them.
+    // Config colors take the default SDR encoding like in getConvertedColor, so they match untagged client content.
+    const auto         settings = Render::renderer()->getCMSettings(ctx, getDefaultImageDescription(), Render::renderer()->workBufferImageDescription(ctx), nullptr, true,
                                                                     ctx.m_data.pMonitor->m_sdrMinLuminance);
 
     ShaderFeatureFlags features = SH_FEAT_ROUNDING | SH_FEAT_CM | globalFeatures(ctx);
@@ -2205,12 +2220,12 @@ void CHyprOpenGLImpl::renderBorder(CRenderContext& ctx, const CBox& box, const C
     const auto  BLEND = m_blend;
 
     WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_BORDER1, getDecoVariant(ctx)));
         if (!shader)
             return;
-        passCMUniforms(ctx, shader, DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        passCMUniforms(ctx, shader, getDefaultImageDescription());
     } else
         shader = useShader(getShaderVariant(SH_FRAG_BORDER1, SH_FEAT_ROUNDING | globalFeatures(ctx)));
 
@@ -2289,12 +2304,12 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box, 
 
     // Shadow colours are sRGB config colours like the other decorations, converted per pixel after the falloff is known.
     WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_SHADOW, getDecoVariant(ctx)));
         if (!shader)
             return;
-        passCMUniforms(ctx, shader, DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        passCMUniforms(ctx, shader, getDefaultImageDescription());
     } else
         shader = useShader(getShaderVariant(SH_FRAG_SHADOW, globalFeatures(ctx)));
     if (!shader)
@@ -2402,12 +2417,12 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, Math
     const auto& glMatrix = Render::renderer()->projectBoxToTarget(ctx, newBox);
 
     WP<CShader> shader;
-    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(DEFAULT_SRGB_IMAGE_DESCRIPTION);
+    const bool  skipCM = !m_cmSupported || !Render::renderer()->workBufferImageDescription(ctx)->needsCM(getDefaultImageDescription());
     if (!skipCM) {
         shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, getDecoVariant(ctx)));
         if (!shader)
             return;
-        passCMUniforms(ctx, shader, DEFAULT_SRGB_IMAGE_DESCRIPTION);
+        passCMUniforms(ctx, shader, getDefaultImageDescription());
     } else
         shader = useShader(getShaderVariant(SH_FRAG_INNER_GLOW, globalFeatures(ctx)));
     if (!shader)

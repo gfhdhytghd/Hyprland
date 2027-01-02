@@ -110,19 +110,16 @@ TEST(CMSettings, BlackOverrideCannotCollapseSourceRange) {
 }
 
 // The renderer compares this against the described TF before skipping CM for equal descriptions (SHD-05).
-TEST(CMSettings, ForcedGammaOverridesTheDescribedSRGBOfCMAwareSurfaces) {
+TEST(CMSettings, SDRPolicyOnlyOverridesSurfacesWithoutCM) {
     using namespace NTransferFunction;
-    // gamma22force decodes a CM-aware sRGB surface as gamma 2.2, so an equal sRGB target still needs conversion.
-    EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_SRGB, true, true, TF_FORCED_GAMMA22), CM_TRANSFER_FUNCTION_GAMMA22);
     EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_SRGB, true, true, TF_GAMMA22), CM_TRANSFER_FUNCTION_SRGB);
     EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_GAMMA22, true, true, TF_SRGB), CM_TRANSFER_FUNCTION_GAMMA22);
     // Surfaces without a CM extension follow the SDR policy.
     EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_GAMMA22, true, false, TF_SRGB), CM_TRANSFER_FUNCTION_SRGB);
     EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_SRGB, true, false, TF_GAMMA22), CM_TRANSFER_FUNCTION_GAMMA22);
-    EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_SRGB, true, false, TF_DEFAULT), CM_TRANSFER_FUNCTION_SRGB);
     // Non-surface sources and other transfer functions are never overridden.
-    EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_SRGB, false, false, TF_FORCED_GAMMA22), CM_TRANSFER_FUNCTION_SRGB);
-    EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_ST2084_PQ, true, true, TF_FORCED_GAMMA22), CM_TRANSFER_FUNCTION_ST2084_PQ);
+    EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_SRGB, false, false, TF_GAMMA22), CM_TRANSFER_FUNCTION_SRGB);
+    EXPECT_EQ(resolveSourceTF(CM_TRANSFER_FUNCTION_ST2084_PQ, true, false, TF_GAMMA22), CM_TRANSFER_FUNCTION_ST2084_PQ);
 }
 
 TEST(CMSettings, TaggedBlurBackdropAndClientShareSurfaceContext) {
@@ -131,8 +128,8 @@ TEST(CMSettings, TaggedBlurBackdropAndClientShareSurfaceContext) {
     const auto backdrop = textureColorSource(srgb, srgb, nullptr);
     EXPECT_EQ(client.description, srgb);
     EXPECT_EQ(backdrop.description, srgb);
-    EXPECT_EQ(resolveSourceTF(client.description->value().transferFunction, client.useSurfacePolicy, true, NTransferFunction::TF_FORCED_GAMMA22), CM_TRANSFER_FUNCTION_GAMMA22);
-    EXPECT_EQ(resolveSourceTF(backdrop.description->value().transferFunction, backdrop.useSurfacePolicy, true, NTransferFunction::TF_FORCED_GAMMA22), CM_TRANSFER_FUNCTION_SRGB);
+    EXPECT_EQ(resolveSourceTF(client.description->value().transferFunction, client.useSurfacePolicy, false, NTransferFunction::TF_GAMMA22), CM_TRANSFER_FUNCTION_GAMMA22);
+    EXPECT_EQ(resolveSourceTF(backdrop.description->value().transferFunction, backdrop.useSurfacePolicy, false, NTransferFunction::TF_GAMMA22), CM_TRANSFER_FUNCTION_SRGB);
 }
 
 TEST(CMSettings, ToneMapDrawsReuseTargetPrimaryMatrices) {

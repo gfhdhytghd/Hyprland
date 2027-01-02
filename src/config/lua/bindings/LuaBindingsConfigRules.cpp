@@ -107,7 +107,7 @@ namespace {
          [](ILuaConfigValue* v, CMonitorRuleParser& p) { return p.parseBitdepth(std::to_string(*sc<const Config::INTEGER*>(v->data()))); }},
         {"cm", []() -> ILuaConfigValue* { return new CLuaConfigString("srgb"); },
          [](ILuaConfigValue* v, CMonitorRuleParser& p) { return p.parseCM(*sc<const Config::STRING*>(v->data())); }},
-        {"sdr_eotf", []() -> ILuaConfigValue* { return new CLuaConfigString("default"); },
+        {"sdr_eotf", []() -> ILuaConfigValue* { return new CLuaConfigString("auto"); },
          [](ILuaConfigValue* v, CMonitorRuleParser& p) { return p.parseSDREotf(*sc<const Config::STRING*>(v->data())); }},
         {"sdrbrightness", []() -> ILuaConfigValue* { return new CLuaConfigFloat(1.F); },
          [](ILuaConfigValue* v, CMonitorRuleParser& p) {

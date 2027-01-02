@@ -190,8 +190,8 @@ SP<Render::ITexture> CMonitorResources::getPhysicalMirrorTexture(PHLMONITOR dest
 }
 
 NColorManagement::PImageDescription CMonitorResources::getMirrorTexImageDescription() {
-    // The unmodified copy is BT.709 SDR with the sRGB encoding, see the mirror output of doColorManagement.
-    return DEFAULT_SRGB_IMAGE_DESCRIPTION;
+    // The unmodified copy is BT.709 SDR in the default SDR encoding, see the mirror output of doColorManagement.
+    return getDefaultImageDescription();
 }
 
 Vector2D CMonitorResources::mirrorFBDamageSize() const {
@@ -199,11 +199,15 @@ Vector2D CMonitorResources::mirrorFBDamageSize() const {
 }
 
 void CMonitorResources::enableMirror() {
-    if (m_mirrorTex)
+    const auto DESCRIPTION = getMirrorTexImageDescription();
+    // render:cm_sdr_eotf can change the copy's encoding while it is active.
+    if (m_mirrorTex && m_mirrorTex->m_imageDescription == DESCRIPTION)
         return;
-    m_mirrorTex = Render::renderer()->createTexture();
-    m_mirrorTex->allocate({m_size.x, m_size.y}, m_monitor->m_activeMonitorRule.m_enable10bit ? DRM_FORMAT_XRGB2101010 : DRM_FORMAT_XRGB8888);
-    m_mirrorTex->m_imageDescription = getMirrorTexImageDescription();
+    if (!m_mirrorTex) {
+        m_mirrorTex = Render::renderer()->createTexture();
+        m_mirrorTex->allocate({m_size.x, m_size.y}, m_monitor->m_activeMonitorRule.m_enable10bit ? DRM_FORMAT_XRGB2101010 : DRM_FORMAT_XRGB8888);
+    }
+    m_mirrorTex->m_imageDescription = DESCRIPTION;
     m_monitor->m_blurFBDirty        = true;
     invalidateMirrorFB();
     // The capture FB switches to this texture's encoding and needs a full copy.
